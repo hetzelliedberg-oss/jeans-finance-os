@@ -1630,23 +1630,13 @@ def generate_3enter_reply(
             LAST_LLM_STATUS.update({"model": "init", "ok": False, "error": str(e)[:180], "at": time.strftime("%H:%M:%S")})
             print(f"[Brain3Enter] Gemini fallback due to error: {e}")
 
-    # CRITICAL SAFETY GUARD: if Gemini failed (e.g. 429 quota exhausted), NEVER dump dumb fallback into
-    # active human-admin chats (<15m) or sensitive refund/tracking/order-confirm chats!
-    if not use_deterministic_only and messages:
-        from grill_engine import parse_iso_dt as _pdt_fb
-        from datetime import datetime as _dt_fb, timezone as _tz_fb
-        now_fb = _dt_fb.now(_tz_fb.utc)
-        last_adm_fb = next(
-            (_pdt_fb(m.get("created_at")) for m in reversed(messages) if m.get("sender_role") == "admin" and _pdt_fb(m.get("created_at"))),
-            None,
-        )
-        if last_adm_fb and (now_fb - last_adm_fb).total_seconds() <= 900:
-            print("[Brain3Enter] Gemini unavailable + human admin active (<15m) -> Stay silent instead of dumb fallback")
-            return []
-        recent_fb_txt = " ".join((m.get("text") or "") for m in messages[-8:])
-        if re.search(r"(เลขบัญชี|โอนคืน|คืนเงิน|WB\d+TH|เลขพัสดุ|ยังไม่ได้ส่ง|ยืนยันสินค้า|ขออภัย.*AI|AI แทรก)", recent_fb_txt, re.I):
-            print("[Brain3Enter] Gemini unavailable + sensitive refund/tracking/confirm chat -> Stay silent")
-            return []
+    # HARD KILL SWITCH: NEVER dump dumb fallback templates when GEMINI_API_KEY is missing or all Gemini models failed!
+    # Only allow deterministic template for explicit safe cases (AFTER_SALES_THANKS / waist>=43 / waist<=24 / SHIPPING_TRACKING).
+    if not use_deterministic_only:
+        reason_tag = "MISSING_GEMINI_API_KEY" if not api_key else "ALL_GEMINI_MODELS_FAILED"
+        LAST_LLM_STATUS.update({"model": "SILENT_GUARD", "ok": False, "error": reason_tag, "at": time.strftime("%H:%M:%S")})
+        print(f"[Brain3Enter] HARD KILL SWITCH ({reason_tag}) -> Stay 100% silent instead of sending dumb fallback template!")
+        return []
 
     res = _build_fallback_3enter(
         customer_name=customer_name,
