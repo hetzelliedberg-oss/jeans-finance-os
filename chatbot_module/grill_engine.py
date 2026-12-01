@@ -518,8 +518,9 @@ def grill_conversation(
     # STOP immediately & close gracefully (NEVER push sales or fire follow-ups!)
     defer_or_ordered_pats = (
         r"สิ้นเดือน", r"เงินเดือนออก", r"เดี๋ยวทักไปสั่ง", r"เดี๋ยวค่อยสั่ง", r"ค่อยสั่ง",
-        r"ไว้ก่อน", r"ยังก่อน", r"เดี๋ยวค่อย", r"รอเงิน", r"ค่อยทัก", r"ทักไปใหม่",
-        r"ไว้ทีหลัง", r"ดูไว้ก่อน", r"ขอคิดดูก่อน", r"ไว้โอกาสหน้า", r"ยังไม่รีบ",
+        r"ไว้ก่อน", r"ยังก่อน", r"^\s*ยัง(?:ค่ะ|คะ|ค่า|จ้า|ครับ|คับ)?\s*$", r"เดี๋ยวค่อย", r"รอเงิน", r"ค่อยทัก", r"ทักไปใหม่",
+        r"ไว้ทีหลัง", r"ดูไว้ก่อน", r"คิดดูก่อน", r"ไว้โอกาสหน้า", r"ยังไม่รีบ",
+        r"เดี๋ยวไปดู", r"เดวไปดู", r"เด่วไปดู", r"ไปดูที่ร้าน", r"เข้ามาที่ร้าน",
         r"สั่งแล้ว", r"สั่งออนไลน์แล้ว", r"สั่งไปแล้ว", r"รอรับของ", r"รอของ",
     )
     if any(re.search(p, last_cust_text, re.IGNORECASE) for p in defer_or_ordered_pats) or (
@@ -826,8 +827,8 @@ def grill_conversation(
                 "already_covered": covered,
             }
         stage = int(conv_meta.get("followup_stage") or 0)
-        soft_pause_cues = ["ยังไม่รีบ", "ยังไม่รีบร้อน", "รอเงิน", "ขอตัดสินใจ", "เดี๋ยวแวะ", "วันหลัง", "มีโอกาสจะแวะ", "กลับโคราช", "ใส่ไม่ได้", "ไว้โอกาสหน้า"]
-        if stage >= 1 and any(k in all_cust_text for k in soft_pause_cues):
+        soft_pause_cues = ["ยังไม่รีบ", "ยังไม่รีบร้อน", "รอเงิน", "ขอตัดสินใจ", "คิดดูก่อน", "เดี๋ยวแวะ", "เดี๋ยวไปดู", "เข้ามาที่ร้าน", "วันหลัง", "มีโอกาสจะแวะ", "กลับโคราช", "ใส่ไม่ได้", "ไว้โอกาสหน้า"]
+        if any(k in all_cust_text for k in soft_pause_cues):
             return {
                 "decision": "BLOCK",
                 "end_conversation": True,
