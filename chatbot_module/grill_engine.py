@@ -514,6 +514,24 @@ def grill_conversation(
             "already_covered": covered,
         }
 
+    # Also silence permanently if human admin apologized for AI/auto-reply OR thread is tailoring/restock-wait
+    recent_admin_joined = " ".join((m.get("text") or "") for m in active_msgs[-10:] if m.get("sender_role") == "admin")
+    admin_stop_pats = (
+        r"ai\s*ช่วยตอบ", r"ai\s*ตอบ", r"ข้อความอัตโนมัติ", r"ตอบอัตโนมัติ",
+        r"ขออภัย.{0,15}(?:ai|บอท|ระบบ)", r"ขอโทษ.{0,15}(?:ai|บอท|ระบบ)",
+        r"ช่างแก้", r"ของมา.{0,12}แจ้ง",
+    )
+    if any(re.search(p, recent_admin_joined, re.IGNORECASE) for p in admin_stop_pats):
+        return {
+            "decision": "BLOCK",
+            "blacklist": True,
+            "end_conversation": True,
+            "reason": "Human admin apologized for AI or marked tailoring/restock-wait -> Silence bot permanently in this chat",
+            "branch": branch,
+            "intent": intent,
+            "already_covered": covered,
+        }
+
     # Explicit customer defer/closing ("เดี๋ยวสิ้นเดือนทักไปสั่ง", "ไว้ก่อน", "สั่งออนไลน์แล้วรอรับของ") ->
     # STOP immediately & close gracefully (NEVER push sales or fire follow-ups!)
     defer_or_ordered_pats = (
