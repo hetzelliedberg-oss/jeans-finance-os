@@ -49,10 +49,16 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# Start background workers: Telegram bot, FB Ads auto-sync, and Telethon Live Listener
-telegram_bot_instance.start()
-ads_sync_instance.start()
-telethon_manager.start()
+# Guard: NEVER run background workers on the deprecated legacy Render service (jeans-finance-os.onrender.com)
+# Only gma9 (jeans-finance-os-gma9.onrender.com) is the active production master.
+_IS_LEGACY_RENDER = "jeans-finance-os.onrender.com" in os.environ.get("RENDER_EXTERNAL_URL", "")
+if _IS_LEGACY_RENDER:
+    print("[LEGACY RENDER GUARD] Legacy service detected — all workers DISABLED to prevent collision with gma9.", flush=True)
+else:
+    # Start background workers: Telegram bot, FB Ads auto-sync, and Telethon Live Listener
+    telegram_bot_instance.start()
+    ads_sync_instance.start()
+    telethon_manager.start()
 
 # ─── PRODUCTION KEEPALIVE + AUTO DB BACKUP ───────────────────────────────────
 import threading, time, base64, requests as _req
@@ -136,8 +142,9 @@ def _backup_db_to_github():
                 except OSError:
                     pass
 
-threading.Thread(target=_keepalive_loop, daemon=True, name="keepalive").start()
-threading.Thread(target=_backup_db_to_github, daemon=True, name="db-backup").start()
+if not _IS_LEGACY_RENDER:
+    threading.Thread(target=_keepalive_loop, daemon=True, name="keepalive").start()
+    threading.Thread(target=_backup_db_to_github, daemon=True, name="db-backup").start()
 
 def _auto_cloud_sync_loop():
     """If running locally on PC or Mac, auto-pull latest data from Central Cloud Hub every 5 min"""
@@ -871,6 +878,9 @@ if os.path.isdir(_chatbot_dir):
 
         @app.on_event("startup")
         async def _start_chatbot_workers():
+            if _IS_LEGACY_RENDER:
+                print("[LEGACY RENDER GUARD] Chatbot workers skipped on legacy Render.", flush=True)
+                return
             _cb_mod.init_db()
             _cb_mod.meta_client.reload_env()
             for _fn in [
