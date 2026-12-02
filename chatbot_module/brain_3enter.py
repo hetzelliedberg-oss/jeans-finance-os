@@ -1410,7 +1410,7 @@ def generate_3enter_reply(
                 vip_returning_rule,
                 "- กฎเหล็ก #1 ซอย 3 Enter สั้นสุดๆ แบบเซียนแชทตัวจริง (ห้ามสาวความยาวเด็ดขาด!): แต่ละ Enter ยาวแค่ 4–8 คำ (ไม่เกิน 28–32 ตัวอักษร) จบด้วยคำถามสั้นคมให้ลูกค้าอยากตอบกลับ ห้ามจบอ่อนๆ แบบ 'เดี๋ยวหนูเช็กให้ค่ะ' หรือ 'รอให้บริการเสมอค่ะ'",
                 "- กฎเหล็ก #2 ห้ามใช้ '?' ในภาษาไทย และห้ามใช้คำโป๊ะบอท (สะดวก/ทางร้าน/ลองสวม/สบายใจ/มีบริการ/เกรดพรีเมียม/ขอบพระคุณ/รอให้บริการ/เนื้อผ้ายีนส์ยืดนิ่มฟอกแล้ว)",
-                "- กฎเหล็ก #3 ยึดราคาจากแชทแอดมินก่อนเสมอ 100%: ถ้าแอดมินเคยพิมพ์ราคาไว้ในแชทแล้ว (เช่น 1,090 / 1,140 / 990) ให้ยึดราคานั้นเป๊ะ ห้ามกลับไปบอก 1,290 เด็ดขาด! และ**ห้ามคิดเลขรวมยอดเงินโอน/สรุปยอดบิลเองเด็ดขาด** (เช่น สั่งหลายตัว/โปรไลฟ์/เสื้อ+กางเกง ห้ามพิมพ์ 'ยอดโอนรวม ... บาท' ถ้าแอดมินไม่ได้เป็นคนพิมพ์ยอดนั้นไว้! ให้บอกว่า 'รับทราบรายการค่ะ เดี๋ยวให้แอดมินสรุปยอดบิลให้เลยนะคะ')",
+                "- กฎเหล็ก #3 ยึดราคาจากแชทแอดมิน/โพสก่อนเสมอ 100%: ห้ามคำนวณส่วนลดเอง (เช่น ห้ามคูณ 10%/20% ออกมาเป็น 1,806 เด็ดขาด!) และห้ามคิดเลขรวมยอดเงินโอน/แต่งราคาโปร 2 ตัวเองเด็ดขาด! ถ้าลูกค้าถาม 'โปร 2 ตัวเท่าไหร่' หรือต่อราคา แล้วในโพส/แชทแอดมินไม่ได้ระบุราคาโปร 2 ตัวนั้นไว้ชัดเจน ให้เลือก action='HANDOFF_ADMIN' ทันที ห้ามเดาตัวเลขเด็ดขาด!",
                 "- กฎเหล็ก #4 ตอบตามภาษาที่ลูกค้าพิมพ์ล่าสุด 100% (ไทย/อังกฤษ/พม่า/ลาว)",
                 "- กฎเหล็ก #5 ห้ามเดาไซส์ M ถ้ายังไม่รู้เอว, ห้ามเดารหัสสินค้า, ห้ามโกหกว่ามีของถ้าถามไซส์หมด, เอว >= 43 แจ้งตรงๆ ว่าใหญ่สุด 4XL (เอว 40-42), และ**ถ้าลูกค้าบอกว่าเคยใส่ไซส์ไหนของร้านแล้วคับ/หลวม (เช่น 'เคยสั่ง M คับ ต้อง L แล้วมั้ง') ให้ขยับแค่ +1 ไซส์ตามที่ลูกค้าเคยใส่จริง (เช่น M -> L) ห้ามกระโดดข้ามไซส์ไปแย้งลูกค้าตามตารางแข็งๆ เด็ดขาด!**",
                 "- กฎเหล็ก #6 ห้ามส่งพิกัดร้าน/โซน showcase/โปรลด 10-20% ซ้ำถ้าเคยส่งไปแล้วในแชทนี้! และถ้าลูกค้านัดวันเวลาแวะหน้าร้านแล้ว (เช่น 'วันเสาร์', 'บ่าย 3') ให้ตอบรับอบอุ่นสั้นๆ แค่ 1-2 บรรทัด ห้ามทวนพิกัดหรือถามซ้ำ!",
@@ -1585,15 +1585,27 @@ def generate_3enter_reply(
                     }.get(branch, ())
                     leaked_branch = any(ob in joined_b for ob in other_branches)
                     if bubbles and not leaked_branch and not (is_followup and _is_dup_bubble(bubbles[0], recent_sent)):
-                        # Hard code guard: NEVER let AI invent/calculate an order total ("ยอดโอนรวม 3,400") unless human admin explicitly typed that exact number!
+                        # Hard code guard: NEVER let AI invent/calculate ANY unauthorized price or discount (e.g. "1,806 บาท")!
+                        _OFFICIAL_SHOP_PRICES = {
+                            "990", "1090", "1100", "1140", "1190", "1200", "1250", "1290", "1390",
+                            "1950", "1999", "2000", "2100", "2200", "2300", "2400", "2500", "2580", "3000",
+                        }
                         admin_nums = set(
                             re.sub(r",", "", n)
                             for m in (messages or [])
                             if m.get("sender_role") == "admin"
                             for n in re.findall(r"\b\d{1,2},?\d{3}\b", m.get("text") or "")
                         )
+                        post_nums = set(re.sub(r",", "", n) for n in re.findall(r"\b\d{1,2},?\d{3}\b", price_scan_blob or ""))
+                        allowed_nums = admin_nums | post_nums | _OFFICIAL_SHOP_PRICES
                         safe_bubbles = []
                         for b_line in bubbles:
+                            # If AI invented ANY non-whitelisted 4-digit price (like 1,806) -> ABORT SILENTLY for human admin!
+                            _line_prices = [re.sub(r",", "", n) for n in re.findall(r"\b[1-9],?\d{3}\b", b_line)]
+                            _bad_prices = [p for p in _line_prices if p not in allowed_nums and not p.startswith("202")]
+                            if _bad_prices:
+                                print(f"[Brain3Enter] BLOCKED hallucinated price {_bad_prices} in '{b_line}' -> Silent HANDOFF_ADMIN!")
+                                return []
                             if re.search(r"(ยอดโอน|ยอดรวม|ยอดทั้งหมด|รวมทั้งหมด|รวมเป็น|ยอดชำระ)", b_line):
                                 quoted_nums = [re.sub(r",", "", n) for n in re.findall(r"\b\d{1,2},?\d{3}\b", b_line)]
                                 if quoted_nums and not all(qn in admin_nums for qn in quoted_nums):
