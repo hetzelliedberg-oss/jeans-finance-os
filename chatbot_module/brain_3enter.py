@@ -1420,7 +1420,12 @@ def generate_3enter_reply(
             ]
             if branch == "ONLINE" and intent != "ASK_BRANCH":
                 no_repeat_rules.append("- แชทนี้อยู่ช่องทาง ONLINE: ห้ามเอ่ยถึงหน้าร้านหรือสาขาโคราช/ขอนแก่น/อุดรเด็ดขาด")
-            elif branch in ("KORAT", "KKC", "UDN"):
+            elif branch == "KORAT":
+                no_repeat_rules.append(
+                    f"- แชทนี้อยู่สาขา KORAT ({BRANCH_MAP.get('KORAT', '')}): ห้ามเอ่ยถึงสาขาอื่นเด็ดขาด! "
+                    "หน้าสาขาโคราชมีโปร 1 แถม 1 ราคา 1,999 (ตกตัวละ 999฿) และ**ต้องย้ำให้ลูกค้าแคปภาพโปร หรือเอาคูปองไปแจ้งพนักงานหน้าร้านโคราชด้วยเสมอ**"
+                )
+            elif branch in ("KKC", "UDN"):
                 no_repeat_rules.append(f"- แชทนี้อยู่สาขา {branch} ({BRANCH_MAP.get(branch, '')}): ห้ามเอ่ยถึงสาขาอื่นเด็ดขาด และตอบให้ตรงบริบทล่าสุดของลูกค้า")
             if already_covered.get("sent_price"):
                 no_repeat_rules.append("- ห้ามบอกราคาซ้ำแบบเดิม ให้เสริมความคุ้มค่าแทน")
