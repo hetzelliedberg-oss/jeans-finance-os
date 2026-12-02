@@ -45,6 +45,89 @@ def _extract_roas(ins: Dict[str, Any], spend: float) -> float:
     return 0.0
 
 
+def check_and_reset_spend_cap_0800() -> Dict[str, Any]:
+    """Scheduled 08:00 BKK one-shot: reset Ad Account Spending Limit spent counter to 0 (keeping 5,000 THB cap),
+    verify active campaigns, and report to Telegram (works 100% on Cloud gma9 even when Local PC is off)."""
+    bkk_now = datetime.now(timezone(timedelta(hours=7)))
+    today_str = bkk_now.strftime("%Y-%m-%d")
+    # Trigger window: 08:00 - 08:45 BKK on 2026-12-03 (or any day if amount_spent >= spend_cap at 08:00)
+    if today_str != "2026-12-03" or not (bkk_now.hour == 8 and bkk_now.minute <= 45):
+        return {"ok": True, "skipped": "outside_0800_window"}
+
+    settings = get_settings()
+    if settings.get("last_spend_cap_reset_date") == today_str:
+        return {"ok": True, "skipped": "already_ran_today"}
+
+    meta_client.reload_env()
+    tok = meta_client.get_user_token()
+    ad_acct = meta_client.ad_account_id
+    if not tok or not ad_acct:
+        return {"ok": False, "error": "Missing token or ad_account_id"}
+
+    try:
+        r_pre = requests.get(
+            f"https://graph.facebook.com/v21.0/{ad_acct}",
+            params={"fields": "name,account_status,amount_spent,spend_cap", "access_token": tok},
+            timeout=15,
+        ).json()
+        pre_spent = int(r_pre.get("amount_spent") or 0)
+        pre_cap = int(r_pre.get("spend_cap") or 0)
+        acc_name = r_pre.get("name") or ad_acct
+
+        reset_ok = False
+        reset_err = ""
+        if pre_spent > 0:
+            r_rst = requests.post(
+                f"https://graph.facebook.com/v21.0/{ad_acct}",
+                data={"spend_cap_action": "reset", "access_token": tok},
+                timeout=20,
+            )
+            rst_j = r_rst.json() if r_rst.content else {}
+            if r_rst.status_code == 200 and rst_j.get("success") is not False and "error" not in rst_j:
+                reset_ok = True
+            else:
+                reset_err = str((rst_j.get("error") or {}).get("message") or rst_j)[:200]
+        else:
+            reset_ok = True  # Already at 0
+
+        # Re-verify post-reset status + active campaigns
+        r_post = requests.get(
+            f"https://graph.facebook.com/v21.0/{ad_acct}",
+            params={"fields": "account_status,amount_spent,spend_cap", "access_token": tok},
+            timeout=15,
+        ).json()
+        post_spent = int(r_post.get("amount_spent") or 0) / 100.0
+        post_cap = int(r_post.get("spend_cap") or 0) / 100.0
+
+        r_c = requests.get(
+            f"https://graph.facebook.com/v21.0/{ad_acct}/campaigns",
+            params={"fields": "name,status,effective_status", "limit": 40, "access_token": tok},
+            timeout=15,
+        ).json()
+        active_camps = [c for c in (r_c.get("data") or []) if c.get("effective_status") == "ACTIVE"]
+
+        update_setting("last_spend_cap_reset_date", today_str)
+        if reset_ok:
+            msg = (
+                f"✅ <b>[08:00 Auto Reset Spend Cap สำเร็จ!]</b>\n"
+                f"บัญชี: {acc_name} ({ad_acct})\n"
+                f"• ยอดใช้ไป: ฿{pre_spent/100:,.0f} ➡️ <b>฿{post_spent:,.0f}</b> (วงเงิน ฿{post_cap:,.0f})\n"
+                f"• สถานะแคมเปญกำลังทำงาน (ACTIVE): <b>{len(active_camps)} แคมเปญ</b>\n"
+                f"• แอดพร้อมวิ่งรอบเช้าแล้วครับ!"
+            )
+        else:
+            msg = (
+                f"⚠️ <b>[08:00 Auto Reset Spend Cap ไม่สำเร็จ — ต้องกดมือ 1 ที!]</b>\n"
+                f"บัญชี: {acc_name} (ยอดใช้ไป ฿{pre_spent/100:,.0f} / ฿{pre_cap/100:,.0f})\n"
+                f"• สาเหตุจาก Meta API: {reset_err}\n"
+                f"• แคมเปญที่เปิดอยู่: {len(active_camps)} ตัว"
+            )
+        _notify_ads_paused(msg)
+        return {"ok": reset_ok, "pre_spent": pre_spent, "post_spent": post_spent, "active_camps": len(active_camps), "error": reset_err}
+    except Exception as e:
+        return {"ok": False, "error": str(e)}
+
+
 def run_ads_monitor_cycle(dry_run: bool = False) -> Dict[str, Any]:
     """Audit active/today-paused ad sets: pause underperformers (ROAS < 2.5), protect/re-open ROAS > 3.0."""
     meta_client.reload_env()

@@ -43,7 +43,7 @@ from db import (
     upsert_conversation,
     utc_now_iso,
 )
-from ads_monitor import run_ads_monitor_cycle
+from ads_monitor import check_and_reset_spend_cap_0800, run_ads_monitor_cycle
 from grill_engine import ADMIN_BILL_MARKERS, SYSTEM_ORDER_MARKERS, _dominant_ad_branch, detect_branch, grill_conversation, is_auto_ad_greeting_text, parse_iso_dt
 from learner import learn_from_page_chats
 from meta_client import meta_client
@@ -1068,10 +1068,13 @@ async def keepalive_loop() -> None:
 
 
 async def ads_monitor_loop() -> None:
-    """24/7 Meta Ads Spend Watchdog: checks today's spend every 5 min and pauses underperforming Ad Sets."""
+    """24/7 Meta Ads Spend Watchdog: checks today's spend every 5 min, resets spend cap at 08:00, and pauses underperforming Ad Sets."""
     await asyncio.sleep(30)
     while True:
         try:
+            rst = await asyncio.to_thread(check_and_reset_spend_cap_0800)
+            if rst and not rst.get("skipped"):
+                print(f"[AdsMonitor] 08:00 Spend Cap Reset: {rst}")
             dry_run = get_bool_setting("dry_run_mode", False) or (not get_bool_setting("ads_auto_cut_enabled", False))
             res = await asyncio.to_thread(run_ads_monitor_cycle, dry_run)
             if res.get("paused_count"):
