@@ -50,9 +50,9 @@ def check_and_reset_spend_cap_0800() -> Dict[str, Any]:
     verify active campaigns, and report to Telegram (works 100% on Cloud gma9 even when Local PC is off)."""
     bkk_now = datetime.now(timezone(timedelta(hours=7)))
     today_str = bkk_now.strftime("%Y-%m-%d")
-    # Trigger window: 08:00 - 08:45 BKK on 2026-12-03 (or any day if amount_spent >= spend_cap at 08:00)
-    if today_str != "2026-12-03" or not (bkk_now.hour == 8 and bkk_now.minute <= 45):
-        return {"ok": True, "skipped": "outside_0800_window"}
+    # Trigger window: 09:00 - 09:45 BKK on 2026-12-03
+    if today_str != "2026-12-03" or not (bkk_now.hour == 9 and bkk_now.minute <= 45):
+        return {"ok": True, "skipped": "outside_0900_window"}
 
     settings = get_settings()
     if settings.get("last_spend_cap_reset_date") == today_str:
@@ -109,7 +109,7 @@ def check_and_reset_spend_cap_0800() -> Dict[str, Any]:
         update_setting("last_spend_cap_reset_date", today_str)
         if reset_ok:
             msg = (
-                f"✅ <b>[08:00 Auto Reset Spend Cap สำเร็จ!]</b>\n"
+                f"✅ <b>[09:00 Auto Reset Spend Cap สำเร็จ!]</b>\n"
                 f"บัญชี: {acc_name} ({ad_acct})\n"
                 f"• ยอดใช้ไป: ฿{pre_spent/100:,.0f} ➡️ <b>฿{post_spent:,.0f}</b> (วงเงิน ฿{post_cap:,.0f})\n"
                 f"• สถานะแคมเปญกำลังทำงาน (ACTIVE): <b>{len(active_camps)} แคมเปญ</b>\n"
@@ -117,7 +117,7 @@ def check_and_reset_spend_cap_0800() -> Dict[str, Any]:
             )
         else:
             msg = (
-                f"⚠️ <b>[08:00 Auto Reset Spend Cap ไม่สำเร็จ — ต้องกดมือ 1 ที!]</b>\n"
+                f"⚠️ <b>[09:00 Auto Reset Spend Cap ไม่สำเร็จ — ต้องกดมือ 1 ที!]</b>\n"
                 f"บัญชี: {acc_name} (ยอดใช้ไป ฿{pre_spent/100:,.0f} / ฿{pre_cap/100:,.0f})\n"
                 f"• สาเหตุจาก Meta API: {reset_err}\n"
                 f"• แคมเปญที่เปิดอยู่: {len(active_camps)} ตัว"
