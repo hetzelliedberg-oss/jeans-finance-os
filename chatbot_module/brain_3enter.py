@@ -1426,7 +1426,11 @@ def generate_3enter_reply(
                 no_repeat_rules.append("- ห้ามส่งพิกัดสาขาซ้ำยืดยาว (ส่งไปแล้ว)")
             if already_covered.get("asked_address"):
                 no_repeat_rules.append("- ห้ามทวงชื่อ-ที่อยู่-เบอร์โทร หรือเร่งให้สั่งเด็ดขาด!")
-            no_repeat_rules.append("- กางเกงมีสีเดียวตรงตามแบบในรูป ห้ามถามลูกค้าว่าชอบสีเข้มหรือสีฟอกสว่างเด็ดขาด")
+            no_repeat_rules.append(
+                "- กฎเหล็ก #8 เรื่องสีและจำนวน Enter (ห้ามมั่วว่ามีสีเดียวเด็ดขาด!): อ่านสีจากโพส/แอด/ข้อความแอดมินเป็นหลัก "
+                "(เช่น รุ่นยีนส์สี่ส่วน ยาว 26 นิ้ว 1,090 มี 2 สีคือ ฟ้า 🩵 / ดำ 🖤) ถ้าโพสไม่ได้เขียนว่า 'มีสีเดียว' ห้ามเดาว่ามีสีเดียวเด็ดขาด "
+                "ถ้าไม่ชัวร์จำนวนสีให้บอกว่า 'เดี๋ยวหนูส่งรูปสีที่มีให้พี่เลือกดูนะคะ' และต้องตอบครบ 3 Enter เร่งปิดการขายเสมอ (1.ตอบตรงคำถาม 2.เสริมจุดเด่น/โปรพร้อมส่งวันนี้ 3.ถามปิดเอว/ไซส์)"
+            )
             if already_covered.get("asked_size"):
                 no_repeat_rules.append("- ถามไซส์/เอวไปแล้ว ห้ามถามเอวซ้ำ และห้ามถามคำถามจุกจิกที่ไม่จำเป็น ให้ช่วยเช็กสต็อก/สรุปปิดการขาย หรือนัดวันเข้าสาขาแทน")
             recent_sent = already_covered.get("recent_bot_texts") or []
@@ -1606,6 +1610,12 @@ def generate_3enter_reply(
                                     b_line = "รับ 2 ตัวโปร 2,100 คุ้มกว่าเยอะเลยค่ะพี่"
                                 else:
                                     b_line = "รับ 2 ตัวไว้สลับใส่ หรือจับคู่เสื้อเข้าเซ็ตไหมคะ มีโปรลดให้ค่ะ"
+                            # Hard color-truth guard: NEVER hallucinate "มีสีเดียว" unless explicitly stated in post/chat!
+                            if "มีสีเดียว" in b_line and "มีสีเดียว" not in (price_scan_blob or ""):
+                                if chat_has_1090 or any(k in (price_scan_blob or "") for k in ("สี่ส่วน", "4ส่วน", "4 ส่วน", "ยาว26", "ยาว 26")):
+                                    b_line = "รุ่นนี้มี 2 สี ฟ้า 🩵 / ดำ 🖤 ค่ะพี่"
+                                else:
+                                    b_line = "เดี๋ยวหนูส่งรูปสีที่มีให้พี่เลือกดูนะคะ"
                             safe_bubbles.append(b_line)
                         # Global anti-repeat guard: never repeat any bubble already sent by Page/Bot in last 8 messages!
                         recent_page_8 = [
