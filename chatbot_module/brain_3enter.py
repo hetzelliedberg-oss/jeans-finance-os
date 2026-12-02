@@ -1347,9 +1347,11 @@ def generate_3enter_reply(
                 role = "ลูกค้า" if m.get("sender_role") == "customer" else "แอดมิน/บอท"
                 txt = (m.get("text") or "").strip()
                 if txt.startswith("[IMAGE:"):
-                    txt = "[ลูกค้าส่งรูปภาพสินค้า/อ้างอิง]"
+                    txt = "(ลูกค้าส่งรูปภาพสินค้า)"
+                elif txt == "[ADMIN_SENT_IMAGE]":
+                    txt = "(แอดมินส่งรูปภาพ)"
                 elif txt == "[STICKER]":
-                    txt = "(ลูกค้ากดไลก์/ส่งสติกเกอร์สนใจสินค้า)"
+                    txt = "(ลูกค้าส่งสติกเกอร์สนใจสินค้า)"
                 elif not txt:
                     continue
                 chat_lines.append(f"- {role}: {txt}")
@@ -1418,15 +1420,27 @@ def generate_3enter_reply(
                 "- กฎเหล็ก #6 ห้ามส่งพิกัดร้าน/โซน showcase/โปรลด 10-20% ซ้ำถ้าเคยส่งไปแล้วในแชทนี้! และถ้าลูกค้านัดวันเวลาแวะหน้าร้านแล้ว (เช่น 'วันเสาร์', 'บ่าย 3') ให้ตอบรับอบอุ่นสั้นๆ แค่ 1-2 บรรทัด ห้ามทวนพิกัดหรือถามซ้ำ!",
                 "- กฎเหล็ก #7 ห้ามถามประโยคปิดการขายซ้ำเป๊ะๆ ('รับไซส์ไหนดีคะ โอนหรือปลายทางดีคะ') 2 รอบติดกันเด็ดขาด! ถ้าเพิ่งถามโอน/ปลายทางไปแล้วใน 4 ข้อความล่าสุด ให้ตอบคำถามสเปกของลูกค้าอย่างเป็นธรรมชาติห้ามยิงคำถามเดิมซ้ำจนลูกค้ารำคาญ!",
             ]
-            if branch == "ONLINE" and intent != "ASK_BRANCH":
+            _asking_all_branches = bool(re.search(r"(มีกี่สาขา|สาขาไหนบ้าง|มีสาขาไหน|หน้าร้านอยู่ไหน|อยู่จังหวัดไหน|จังหวัดอะไร|กทม|กรุงเทพ|เชียงใหม่|ชลบุรี|ภูเก็ต|หาดใหญ่)", last_c_raw or ""))
+            if _asking_all_branches or (intent == "ASK_BRANCH" and branch == "ONLINE"):
+                no_repeat_rules.append(
+                    "- ลูกค้าถามเรื่องสาขา/หน้าร้าน: ร้านเรามีทั้งหมด 3 สาขาเท่านั้นคือ "
+                    "(1) เซ็นทรัลขอนแก่น ชั้น G (2) เซ็นทรัลโคราช ชั้น 1 โซน showcase (3) เซ็นทรัลอุดรธานี ชั้น 3 — "
+                    "**ห้ามบอกเด็ดขาดว่ามีแค่สาขาเดียว!** ต้องแจ้งครบทั้ง 3 สาขา + บอกว่าสั่งออนไลน์ส่งฟรี EMS 1-2 วันถึง มีปลายทาง"
+                )
+            elif branch == "ONLINE" and intent != "ASK_BRANCH":
                 no_repeat_rules.append("- แชทนี้อยู่ช่องทาง ONLINE: ห้ามเอ่ยถึงหน้าร้านหรือสาขาโคราช/ขอนแก่น/อุดรเด็ดขาด")
             elif branch == "KORAT":
                 no_repeat_rules.append(
-                    f"- แชทนี้อยู่สาขา KORAT ({BRANCH_MAP.get('KORAT', '')}): ห้ามเอ่ยถึงสาขาอื่นเด็ดขาด! "
-                    "หน้าสาขาโคราชมีโปร 1 แถม 1 ราคา 1,999 (ตกตัวละ 999฿) และ**ต้องย้ำให้ลูกค้าแคปภาพโปร หรือเอาคูปองไปแจ้งพนักงานหน้าร้านโคราชด้วยเสมอ**"
+                    f"- แชทนี้อยู่สาขา KORAT ({BRANCH_MAP.get('KORAT', '')}): "
+                    "หน้าสาขาโคราชมีโปร 1 แถม 1 ราคา 1,999 (ตกตัวละ 999฿) และ**ต้องย้ำให้ลูกค้าแคปภาพโปร หรือเอาคูปองไปแจ้งพนักงานหน้าร้านโคราชด้วยเสมอ** "
+                    "(หากลูกค้าถามว่ามีกี่สาขา/สาขาไหนบ้าง ต้องตอบครบทั้ง 3 สาขา: ขอนแก่น โคราช อุดร ห้ามบอกว่ามีสาขาเดียว!)"
                 )
             elif branch in ("KKC", "UDN"):
-                no_repeat_rules.append(f"- แชทนี้อยู่สาขา {branch} ({BRANCH_MAP.get(branch, '')}): ห้ามเอ่ยถึงสาขาอื่นเด็ดขาด และตอบให้ตรงบริบทล่าสุดของลูกค้า")
+                no_repeat_rules.append(
+                    f"- แชทนี้อยู่สาขา {branch} ({BRANCH_MAP.get(branch, '')}): ตอบให้ตรงบริบทล่าสุดของลูกค้า "
+                    "(หากลูกค้าถามว่ามีกี่สาขา/สาขาไหนบ้าง ต้องตอบครบทั้ง 3 สาขา: เซ็นทรัลขอนแก่น ชั้น G, เซ็นทรัลโคราช ชั้น 1, เซ็นทรัลอุดรธานี ชั้น 3 ห้ามบอกว่ามีสาขาเดียวเด็ดขาด!)"
+                )
+            no_repeat_rules.append("- กฎเหล็ก #9 ห้ามพิมพ์แท็กภาษาอังกฤษในวงเล็บเหลี่ยมเด็ดขาด (เช่น ห้ามพิมพ์ [ADMIN_SENT_IMAGE...] / [IMAGE] / [PHOTO]!) ถ้าลูกค้าขอดูรูปสี/รูปจริง ให้ตอบสั้นๆ ว่า 'เดี๋ยวหนูส่งรูปให้ดูนะคะ' หรือเลือก HANDOFF_ADMIN ทันที!")
             if already_covered.get("sent_price"):
                 no_repeat_rules.append("- ห้ามบอกราคาซ้ำแบบเดิม ให้เสริมความคุ้มค่าแทน")
             if already_covered.get("sent_branch_kkc") or already_covered.get("sent_branch_korat") or already_covered.get("sent_branch_udn"):
@@ -1783,6 +1797,11 @@ def _enforce_1line_human_bubbles(bubbles: List[str], max_len: int = 68, max_bubb
     )
     final_out: List[str] = []
     for item in out:
+        # Hard-strip internal bracket placeholders like [ADMIN_SENT_IMAGE_BLACK_COLOR] so they NEVER leak to customers!
+        if re.search(r"\[[A-Z0-9_]{4,}\]", item):
+            item = re.sub(r"\[[A-Z0-9_]{4,}\]", "", item).strip()
+        if not item:
+            continue
         if "http" not in item:
             if not item.startswith("📍"):
                 for _old, _new in _TONE_FIXES:
