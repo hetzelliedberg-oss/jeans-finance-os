@@ -248,15 +248,20 @@ async def process_customer_turn(psid: str, trigger_type: str = "INSTANT_REPLY") 
             log_grill(psid, conv.get("customer_name", "ลูกค้า"), trigger_type, decision, grill["reason"], [])
             return {"decision": decision, "reason": grill["reason"]}
 
-        # Generate 3-Enter bubbles (fetch full Ad post caption/price so reply matches exact post)
+        # Generate 3-Enter bubbles (fetch full Ad post caption/price + exact Ad post photos so reply & photo match 100%)
         stage = int(conv.get("followup_stage") or 0)
         ad_id_val = conv.get("ad_id") or ""
+        _ad_photo_cache = globals().setdefault("_AD_PHOTO_CACHE", {})
         if ad_id_val:
             if ad_id_val not in _AD_POST_CACHE:
                 _AD_POST_CACHE[ad_id_val] = (await asyncio.to_thread(meta_client.get_ad_post_text, ad_id_val)) or ""
             ad_post_text = _AD_POST_CACHE[ad_id_val]
+            if ad_id_val not in _ad_photo_cache:
+                _ad_photo_cache[ad_id_val] = (await asyncio.to_thread(meta_client.get_ad_post_photos, ad_id_val, 2)) or []
+            ad_photo_urls = _ad_photo_cache[ad_id_val]
         else:
             ad_post_text = ""
+            ad_photo_urls = []
         # Deep history lookup when customer asks to use their existing/saved address
         brain_messages = messages
         if (
@@ -286,8 +291,17 @@ async def process_customer_turn(psid: str, trigger_type: str = "INSTANT_REPLY") 
             log_grill(psid, conv.get("customer_name", "ลูกค้า"), trigger_type, "BLOCK", "All follow-up stages exhausted/deduplicated", [])
             return {"decision": "BLOCK", "reason": "Follow-up deduplicated / exhausted"}
 
-        # STRICT ZERO-WRONG-PHOTO POLICY: never auto-send unverified product/branch photos
-        image_urls: List[str] = []
+        # STRICT ZERO-WRONG-PHOTO POLICY: ONLY verified SIZE_CHART or exact ad_id post photos (0% wrong-SKU risk!)
+        image_urls: List[str] = await asyncio.to_thread(
+            pick_images_for_reply,
+            brain_messages,
+            intent,
+            branch,
+            conv.get("ad_name") or "",
+            is_followup,
+            stage,
+            ad_photo_urls,
+        )
         dry_run = get_bool_setting("dry_run_mode", True)
         send_res = await meta_client.send_3enter_sequence(psid, bubbles, dry_run=dry_run, image_urls=image_urls)
 

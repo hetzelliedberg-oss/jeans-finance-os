@@ -1197,21 +1197,27 @@ def pick_images_for_reply(
     ad_context: str = "",
     is_followup: bool = False,
     followup_stage: int = 0,
+    ad_photo_urls: Optional[List[str]] = None,
 ) -> List[str]:
-    """STRICT ZERO-WRONG-PHOTO POLICY: ONLY send verified SIZE_CHART when customer explicitly asks for size chart (never random product/branch photos)."""
-    if is_followup or not messages or "SIZE_CHART" not in CURATED_ATTACHMENTS:
+    """STRICT ZERO-WRONG-PHOTO POLICY:
+    1) Verified SIZE_CHART when customer explicitly asks for size chart.
+    2) Exact Ad-Post photos (pulled directly from this chat's exact ad_id) ONLY when customer asks to see photos/colors.
+    3) NEVER guess random product or branch photos.
+    """
+    if is_followup or not messages:
         return []
     last_c = next(((m.get("text") or "").strip().lower() for m in reversed(messages) if m.get("sender_role") == "customer"), "")
-    if not re.search(r"(ตารางไซ|ตารางขนาด|ขอตาราง|ดูตาราง|ขอดูไซ|ขอดูขนาด)", last_c):
-        return []
-    # Don't resend size chart if page already sent an image in the last 8 messages
     recent_page_imgs = any(
         m.get("sender_role") in ("admin", "bot") and ("[ADMIN_SENT_IMAGE]" in (m.get("text") or "") or "ตารางไซส์ M" in (m.get("text") or ""))
-        for m in messages[-8:]
+        for m in messages[-6:]
     )
     if recent_page_imgs:
         return []
-    return [f"attachment_id:{CURATED_ATTACHMENTS['SIZE_CHART']}"]
+    if "SIZE_CHART" in CURATED_ATTACHMENTS and re.search(r"(ตารางไซ|ตารางขนาด|ขอตาราง|ดูตาราง|ขอดูไซ|ขอดูขนาด)", last_c):
+        return [f"attachment_id:{CURATED_ATTACHMENTS['SIZE_CHART']}"]
+    if ad_photo_urls and re.search(r"(ขอดูรูป|ขอดูสี|มีกี่สี|ขอดูงานจริง|ขอดูชัด|ส่งรูป|ดูสีจริง|ดูรูปจริง)", last_c):
+        return [u for u in ad_photo_urls[:2] if u]
+    return []
 
 
 def pick_image_for_reply(
