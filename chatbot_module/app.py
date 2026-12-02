@@ -644,7 +644,7 @@ async def poller_loop() -> None:
                         or "กำลังตอบกลับความคิดเห็น" in text
                     )
                     cur_m_dt = parse_iso_dt(created_at)
-                    if "ตอบกลับโฆษณา" in text and cur_m_dt:
+                    if ("ตอบกลับโฆษณา" in text or "ได้ตอบกลับโพสต์" in text) and cur_m_dt:
                         last_ad_click_dt = cur_m_dt
                     within_ad_burst = bool(role == "admin" and last_ad_click_dt and cur_m_dt and 0 <= (cur_m_dt - last_ad_click_dt).total_seconds() <= 10)
                     is_auto_ad_greeting = within_ad_burst or is_auto_ad_greeting_text(text, prev_raw_text)

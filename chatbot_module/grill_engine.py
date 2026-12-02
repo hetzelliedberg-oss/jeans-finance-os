@@ -444,16 +444,16 @@ def grill_conversation(
     intent = detect_intent(last_cust_text, is_followup=is_followup)
     covered = analyze_already_covered(active_msgs)
 
-    # 0. Hard Anti-Spam Cooldown for FOLLOWUP: NEVER double/triple-text if Page ALREADY sent a message within 2 hours!
+    # 0. Smart Anti-Spam Cooldown for FOLLOWUP: never double-text within 90m (1.5h), while allowing 8-Step same-day closes
     if is_followup and messages:
         last_page_dt_fup = next(
             (parse_iso_dt(m.get("created_at")) for m in reversed(messages) if m.get("sender_role") in ("bot", "admin") and parse_iso_dt(m.get("created_at"))),
             None,
         )
-        if last_page_dt_fup and (datetime.now(timezone.utc) - last_page_dt_fup).total_seconds() < 14400:
+        if last_page_dt_fup and (datetime.now(timezone.utc) - last_page_dt_fup).total_seconds() < 5400:
             return {
                 "decision": "BLOCK",
-                "reason": "Anti-spam cooldown: Page already sent a message within 4h -> never spam every 2h",
+                "reason": "Anti-spam cooldown: Page already sent a message within 90m",
                 "branch": branch,
                 "intent": intent,
                 "already_covered": covered,
