@@ -1198,8 +1198,20 @@ def pick_images_for_reply(
     is_followup: bool = False,
     followup_stage: int = 0,
 ) -> List[str]:
-    """STRICT ZERO-WRONG-PHOTO POLICY: never auto-send unverified product or branch photos."""
-    return []
+    """STRICT ZERO-WRONG-PHOTO POLICY: ONLY send verified SIZE_CHART when customer explicitly asks for size chart (never random product/branch photos)."""
+    if is_followup or not messages or "SIZE_CHART" not in CURATED_ATTACHMENTS:
+        return []
+    last_c = next(((m.get("text") or "").strip().lower() for m in reversed(messages) if m.get("sender_role") == "customer"), "")
+    if not re.search(r"(ตารางไซ|ตารางขนาด|ขอตาราง|ดูตาราง|ขอดูไซ|ขอดูขนาด)", last_c):
+        return []
+    # Don't resend size chart if page already sent an image in the last 8 messages
+    recent_page_imgs = any(
+        m.get("sender_role") in ("admin", "bot") and ("[ADMIN_SENT_IMAGE]" in (m.get("text") or "") or "ตารางไซส์ M" in (m.get("text") or ""))
+        for m in messages[-8:]
+    )
+    if recent_page_imgs:
+        return []
+    return [f"attachment_id:{CURATED_ATTACHMENTS['SIZE_CHART']}"]
 
 
 def pick_image_for_reply(
