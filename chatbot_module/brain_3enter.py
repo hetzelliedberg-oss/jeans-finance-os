@@ -1608,7 +1608,7 @@ def generate_3enter_reply(
                     if bubbles and not leaked_branch and not (is_followup and _is_dup_bubble(bubbles[0], recent_sent)):
                         # Hard code guard: NEVER let AI invent/calculate ANY unauthorized price or discount (e.g. "1,806 บาท")!
                         _OFFICIAL_SHOP_PRICES = {
-                            "990", "1090", "1100", "1140", "1190", "1200", "1250", "1290", "1390",
+                            "990", "1090", "1100", "1140", "1190", "1200", "1250", "1290", "1390", "1590",
                             "1950", "1999", "2000", "2100", "2200", "2300", "2400", "2500", "2580", "3000",
                         }
                         admin_nums = set(
