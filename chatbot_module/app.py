@@ -55,13 +55,13 @@ _AD_POST_CACHE: Dict[str, str] = {}
 
 
 def _get_followup_delays() -> List[int]:
-    raw = get_settings().get("followup_delays_min", "5,10,20,30,60,120,180,240")
+    raw = get_settings().get("followup_delays_min", "120,360")
     out = []
     for part in raw.split(","):
         part = part.strip()
         if part.isdigit():
             out.append(int(part))
-    return out or [5, 10, 20, 30, 60, 120, 180, 240]
+    return (out or [120, 360])[:2]
 
 
 def _compute_next_followup_iso(stage: int) -> Optional[str]:
@@ -83,7 +83,7 @@ async def process_customer_turn(psid: str, trigger_type: str = "INSTANT_REPLY") 
             "",
         )
         settings = get_settings()
-        max_fup = int(settings.get("max_auto_followups", "8") or "8")
+        max_fup = min(int(settings.get("max_auto_followups", "2") or "2"), 2)
         is_followup = trigger_type == "FOLLOWUP"
 
         grill = grill_conversation(
@@ -319,7 +319,10 @@ async def process_customer_turn(psid: str, trigger_type: str = "INSTANT_REPLY") 
                 msg_pos = len(bubbles) + img_idx
                 img_mid = sent_ids[msg_pos] if len(sent_ids) > msg_pos else f"bot_img_{psid}_{now}_{img_idx}"
                 save_message(img_mid, psid, "bot", "[BOT_SENT_IMAGE]", now)
-            close_gracefully = bool(grill.get("close_after_send"))
+            sent_joined = " ".join(bubbles)
+            close_gracefully = bool(grill.get("close_after_send")) or any(
+                k in sent_joined for k in ("เกินไซส์", "ไว้โอกาสหน้า", "รองรับเอวไม่เกิน", "ใหญ่สุดของร้าน")
+            )
             also_escalate = bool(grill.get("also_escalate"))
             if also_escalate:
                 new_status = "HANDOFF"

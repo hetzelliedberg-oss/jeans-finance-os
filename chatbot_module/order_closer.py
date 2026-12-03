@@ -318,6 +318,10 @@ def update_order_and_reconfirm(
     if not existing:
         return {"order": None, "confirm_bubbles": []}
 
+    # NEVER treat bank-transfer slip OCR text as an order edit or shipping address!
+    if re.search(r"(?:โอนเงินสำเร็จ|จำนวนเงิน|รหัสอ้างอิง|ไปยัง\s*(?:กรุงไทย|กสิกร|ไทยพาณิชย์|กรุงเทพ|กรุงศรี|ออมสิน)|พร้อมเพย์|XXXX)", last_cust_text or "", re.IGNORECASE):
+        return {"order": existing, "confirm_bubbles": []}
+
     new_items = existing["items"]
     skus = [re.sub(r"\s+", "", s).upper() for s in SKU_RE.findall(last_cust_text)]
     sizes = [s.upper() for s in SIZE_RE.findall(last_cust_text)]
@@ -364,6 +368,6 @@ def update_order_and_reconfirm(
     confirm_bubbles = [
         f"รับทราบค่ะพี่{short_name} หนูแก้ไขออเดอร์ให้เรียบร้อยแล้วนะคะ เป็น {new_items} ({new_payment}) ยอด {existing['amount']:,} บาทค่ะ",
         f"จัดส่งไปที่: {new_address} โทร {new_phone} (ส่งฟรี EMS 1–2 วันถึงเหมือนเดิมค่ะ)",
-        f"ข้อมูลถูกต้องครบถ้วนนะคะพี่{short_name} ถ้ามีตรงไหนอยากปรับเพิ่มแจ้งหนูได้เลยค่ะ?",
+        f"ข้อมูลถูกต้องครบถ้วนนะคะพี่{short_name} ถ้ามีตรงไหนอยากปรับเพิ่มแจ้งหนูได้เลยค่ะ",
     ]
     return {"order": updated, "confirm_bubbles": confirm_bubbles}

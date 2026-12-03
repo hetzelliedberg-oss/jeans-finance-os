@@ -647,7 +647,11 @@ def grill_conversation(
         )
         for idx, m in enumerate(messages)
     )
-    if covered.get("sent_no_size") and (last_cust_text == "[STICKER]" or len(last_cust_text) <= 20):
+    if (covered.get("sent_no_size") or any(
+        any(k in (m.get("text") or "") for k in ("เกินไซส์", "ไว้โอกาสหน้า", "รองรับเอวไม่เกิน", "ใหญ่สุดของร้าน", "จะแน่นไปค่ะ"))
+        for m in active_msgs[-6:]
+        if m.get("sender_role") in ("admin", "bot")
+    )) and (is_followup or last_cust_text == "[STICKER]" or len(last_cust_text) <= 20):
         return {
             "decision": "BLOCK",
             "end_conversation": True,
@@ -656,6 +660,33 @@ def grill_conversation(
             "intent": intent,
             "already_covered": covered,
         }
+    # Anti-spam: on FOLLOWUP, never send if page/admin already sent 2+ unanswered follow-up rounds (>30m apart)
+    if is_followup:
+        trailing_page_msgs = []
+        for m in reversed(active_msgs):
+            if m.get("sender_role") == "customer":
+                break
+            if m.get("sender_role") in ("admin", "bot"):
+                trailing_page_msgs.append(m)
+        # Count distinct rounds separated by >= 20 min
+        rounds = 0
+        prev_dt = None
+        for m in reversed(trailing_page_msgs):
+            mdt = parse_iso_dt(m.get("created_at") or "")
+            if mdt is None:
+                continue
+            if prev_dt is None or abs((mdt - prev_dt).total_seconds()) >= 1200:
+                rounds += 1
+                prev_dt = mdt
+        if rounds >= 2:
+            return {
+                "decision": "BLOCK",
+                "end_conversation": True,
+                "reason": f"Anti-spam: Page/admin already sent {rounds} unanswered follow-up rounds -> Stop nagging",
+                "branch": branch,
+                "intent": intent,
+                "already_covered": covered,
+            }
     if last_cust_text == "[STICKER]":
         if len(customer_msgs) <= 1 and not has_any_page_reply and conv_meta.get("status") not in ("WON", "CLOSED_GRACEFULLY"):
             pass  # Fresh Ad/Page first-turn Like/Sticker -> reply once with Ad context!
