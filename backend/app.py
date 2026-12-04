@@ -34,6 +34,16 @@ from backend.onedrive_engine import (
     save_onedrive_closings, reconcile_closings_vs_system, parse_pasted_closing_text
 )
 
+from backend.telegram_cloud_backup import (
+    restore_db_from_telegram_if_newer,
+    backup_db_to_telegram,
+    run_telegram_backup_loop,
+)
+
+# Restore latest DB snapshot from Telegram Cloud BEFORE init_db / Telethon starts (zero-expiry persistence!)
+if "jeans-finance-os.onrender.com" not in os.environ.get("RENDER_EXTERNAL_URL", ""):
+    restore_db_from_telegram_if_newer()
+
 # Initialize database & schema
 init_db()
 
@@ -139,6 +149,7 @@ def _backup_db_to_github():
 if not _IS_LEGACY_RENDER:
     threading.Thread(target=_keepalive_loop, daemon=True, name="keepalive").start()
     threading.Thread(target=_backup_db_to_github, daemon=True, name="db-backup").start()
+    threading.Thread(target=run_telegram_backup_loop, daemon=True, name="tg-cloud-backup").start()
 
 def _auto_cloud_sync_loop():
     """If running locally on PC or Mac, auto-pull latest data from Central Cloud Hub every 5 min"""
@@ -464,8 +475,17 @@ def telegram_request_code(req: TelegramPhoneRequest):
 
 @app.post("/api/telegram/login/code")
 def telegram_verify_code(req: TelegramCodeRequest):
-    """Submit OTP code to finish Telegram sign-in"""
-    return telethon_manager.verify_login_code(req.code, req.password or "")
+    """Submit OTP code to finish Telegram sign-in and immediately persist session to Telegram Cloud"""
+    res = telethon_manager.verify_login_code(req.code, req.password or "")
+    if res.get("success"):
+        threading.Thread(target=backup_db_to_telegram, kwargs={"force": True}, daemon=True).start()
+    return res
+
+
+@app.post("/api/admin/tg-backup")
+def trigger_telegram_cloud_backup():
+    """Manually trigger an immediate silent DB snapshot to Telegram Cloud"""
+    return backup_db_to_telegram(force=True)
 
 
 @app.get("/api/telegram/dialogs")
