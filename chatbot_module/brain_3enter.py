@@ -1603,35 +1603,31 @@ def generate_3enter_reply(
             now_ts = time.time()
             cand_models = [
                 m for m in dict.fromkeys([
-                    "gemini-3.1-flash-lite",
-                    "gemini-flash-lite-latest",
-                    "gemini-3.6-flash",
-                    "gemini-3.5-flash",
-                    "gemini-3-flash-preview",
-                    "gemini-flash-latest",
-                    model_name,
                     "gemini-2.5-flash",
-                    "gemma-4-26b-a4b-it",
-                    "gemma-4-31b-it",
+                    "gemini-flash-latest",
+                    "gemini-2.5-pro",
+                    model_name,
+                    "gemini-3-flash-preview",
+                    "gemini-flash-lite-latest",
                 ])
                 if m and now_ts >= _m429.get(m, 0.0)
             ]
             for cand_model in cand_models:
                 is_gemma = cand_model.startswith("gemma")
-                use_thinking_zero = cand_model in ("gemini-2.5-flash", "gemini-3.1-flash-lite")
+                use_smart_thinking = cand_model == "gemini-2.5-flash"
                 try:
                     if is_gemma:
-                        gen_cfg = types.GenerateContentConfig(temperature=0.55)
-                    elif use_thinking_zero:
+                        gen_cfg = types.GenerateContentConfig(temperature=0.35)
+                    elif use_smart_thinking:
                         gen_cfg = types.GenerateContentConfig(
                             response_mime_type="application/json",
-                            temperature=0.65,
-                            thinking_config=types.ThinkingConfig(thinking_budget=0),
+                            temperature=0.35,
+                            thinking_config=types.ThinkingConfig(thinking_budget=256),
                         )
                     else:
                         gen_cfg = types.GenerateContentConfig(
                             response_mime_type="application/json",
-                            temperature=0.65,
+                            temperature=0.35,
                         )
                 except Exception:
                     gen_cfg = types.GenerateContentConfig(temperature=0.65)
@@ -1702,13 +1698,15 @@ def generate_3enter_reply(
                                 b_line = "โปรไลฟ์สดวันนี้ 1 แถม 1 ราคา 1,999.- เท่านั้นค่ะพี่ แคปรูปส่งมาได้เลย"
                             elif chat_has_2300 and re.search(r"\b(?:1,?950|2,?400|1,?590)\b|1\s*แถม\s*1", b_line):
                                 b_line = "โปรไลฟ์วันนี้ 2 ตัวแถมฟรีเสื้อ 1 ตัว รวม 3 ชิ้น 2,300 บาทค่ะพี่"
-                            elif not chat_has_1290 and re.search(r"\b(?:1,?290|2,?400|1,?590)\b", b_line):
+                            elif (chat_has_1950 or chat_has_1090 or chat_has_990 or chat_has_1100) and re.search(r"\b(?:1,?290|2,?400|1,?590)\b", b_line):
                                 if chat_has_1950:
                                     b_line = "โปร 1 แถม 1 เหลือ 1,950 โอนส่งฟรี ปลายทาง 2,000 ค่ะพี่"
                                 elif chat_has_1090:
-                                    b_line = "รับ 2 ตัวโปร 2,100 คุ้มกว่าเยอะเลยค่ะพี่"
+                                    b_line = "รุ่นสี่ส่วนตัวละ 1,090 โปร 2 ตัว 2,100 คุ้มกว่าเยอะเลยค่ะพี่"
+                                elif chat_has_1100:
+                                    b_line = "รุ่นนี้โปร 2 ตัว 2,200 คุ้มกว่าส่งฟรี EMS ค่ะพี่"
                                 else:
-                                    b_line = "รับ 2 ตัวไว้สลับใส่ หรือจับคู่เสื้อเข้าเซ็ตไหมคะ มีโปรลดให้ค่ะ"
+                                    b_line = "รุ่นโปร 990 ส่งฟรี EMS รับ 2 ตัวสลับใส่คุ้มกว่าค่ะพี่"
                             # Hard color-truth guard: NEVER hallucinate "มีสีเดียว" unless explicitly stated in post/chat!
                             if "มีสีเดียว" in b_line and "มีสีเดียว" not in (price_scan_blob or ""):
                                 if chat_has_1090 or any(k in (price_scan_blob or "") for k in ("สี่ส่วน", "4ส่วน", "4 ส่วน", "ยาว26", "ยาว 26")):
