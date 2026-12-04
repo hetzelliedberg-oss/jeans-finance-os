@@ -707,9 +707,11 @@ def grill_conversation(
             "intent": intent,
             "already_covered": covered,
         }
+    # Thai FB "." / ".." / "..." interest ping on active Ad chat -> NEVER block as closing!
+    is_dot_interest = bool(re.fullmatch(r"[\.\,]+", (last_cust_text or "").strip())) and conv_meta.get("status") not in ("WON", "CLOSED_GRACEFULLY")
     cleaned_ack = re.sub(r"[\s\.!?,]+", "", last_cust_text.lower())
     ack_remainder = re.sub(r"(ขอบพระคุณ|ขอบคุณ|รับทราบ|โอเคร|โอเค|ได้เลย|ได้จ้า|okay|ok|สาธุ|เยี่ยม|มาก|จ้า|จ้ะ|ค่ะ|คะ|ค่า|ครับ|นะ|น้า|ดี|👍|🙏|❤️)", "", cleaned_ack)
-    if not last_cust_text or cleaned_ack in CLOSING_ACK_EXACT or (len(cleaned_ack) <= 30 and not ack_remainder):
+    if (not is_dot_interest) and (not last_cust_text or cleaned_ack in CLOSING_ACK_EXACT or (len(cleaned_ack) <= 30 and not ack_remainder)):
         return {
             "decision": "BLOCK",
             "end_conversation": True,

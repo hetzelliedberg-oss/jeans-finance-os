@@ -1441,12 +1441,17 @@ def generate_3enter_reply(
             elif chat_has_1290:
                 price_lock_rule = "- ล็อกโพส/ราคาแชทนี้ 100%: รุ่น 1,290 -> อัพเซลได้เฉพาะ 2 ตัว 2,400 หรือจับเซ็ตเสื้อ+กางเกง 1,590 เท่านั้น (ห้ามพูด 1,999 หรือ 1,950!)"
             else:
-                price_lock_rule = (
-                    "- ล็อกโพส/ราคาแชทนี้ 100%: ยังไม่เห็นตัวเลขราคาในโพส/แชทวันนี้ -> "
-                    "**ถ้าลูกค้าถาม 'ราคาเท่าไหร่/กี่บาท' ให้เลือก action='HANDOFF_ADMIN' ทันที!** "
-                    "ห้ามเดาตัวเลข (1,290/2,400/1,590/1,950/2,100/2,200) และ**ห้ามตอบกว้างๆ ว่า 'พันกว่าบาท' หรือ 'หลักพัน' เด็ดขาด!** "
-                    "ถ้าลูกค้าไม่ได้ถามราคา ให้อัพเซลแบบไม่ระบุตัวเลข: 'รับ 2 ตัวไว้สลับใส่ หรือจับคู่เสื้อเข้าเซ็ตไหมคะ มีโปรคุ้มกว่าค่ะ'"
-                )
+                if branch != "ONLINE":
+                    price_lock_rule = (
+                        f"- ล็อกราคาหน้าร้านสาขา {branch}: **ห้ามเลือก HANDOFF_ADMIN (ห้ามเงียบ!) เมื่อลูกค้าถามราคาหรือขอดูแบบ!** "
+                        "ให้ตอบทันทีด้วยโปรจริงหน้าร้าน: หน้าร้านมีโปร 1 แถม 1 ราคา 1,999 บาท (ตกตัวละ 999฿) และงานยีนส์ปักฉลุปกติเริ่มต้น 990–1,290 บาท + ระบุจุดสังเกตสาขาให้ครบ + ถามทางเลือก A หรือ B ทันที!"
+                    )
+                else:
+                    price_lock_rule = (
+                        "- ล็อกราคาแชทนี้ (ยังไม่เห็นตัวเลขโพสตรงๆ): **ห้ามเลือก HANDOFF_ADMIN (ห้ามเงียบ!) เมื่อลูกค้าถาม 'ราคา' หรือ 'มีแบบมั้ยราคา'!** "
+                        "ห้ามตอบกว้างๆ ว่า 'พันกว่าบาท' เด็ดขาด แต่ให้ตอบช่วงราคาจริงของร้านทันทีว่า 'ยีนส์ปักฉลุของร้านราคา 990–1,290 บาท ส่งฟรี EMS เก็บปลายทางไม่บวกเพิ่มค่ะ (สี่ส่วน 1,090 / ขายาว-กระโปรง 1,290)' "
+                        "+ Enter 2 อัพเซล 2 ตัวคุ้มกว่า + Enter 3 ถามทางเลือก A หรือ B (ชอบสี่ส่วนหรือขายาว / ปกติใส่เอวเท่าไหร่) เพื่อปิดการขายทันที!"
+                    )
 
             no_repeat_rules = [
                 price_lock_rule,
@@ -1644,6 +1649,10 @@ def generate_3enter_reply(
                     data = json.loads(raw_out)
                     ai_action = str(data.get("action") or "SEND").strip().upper()
                     if ai_action in ("SKIP_CLOSED", "HANDOFF_ADMIN", "SKIP", "STOP"):
+                        # NEVER stay silent on a fresh customer price/style/dot question!
+                        if not is_followup and re.search(r"(ราคา|กี่บาท|เท่าไหร่|เท่าไร|มีแบบ|ขอดูแบบ|^\.+$)", latest_cust_line or ""):
+                            print(f"[Brain3Enter] Overriding silent {ai_action} on active price/dot question -> fallback closer!")
+                            break
                         print(f"[Brain3Enter] AI Self-Gatekeeper -> {ai_action}: {data.get('reason', '')}")
                         return []
                     keys = ("enter1", "enter2", "enter3", "enter4") if is_branch_4enter else ("enter1", "enter2", "enter3")
