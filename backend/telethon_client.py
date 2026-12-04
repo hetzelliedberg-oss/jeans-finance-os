@@ -69,7 +69,7 @@ class TelethonManager:
         if self.client is None or force_new:
             api_id, api_hash = self._get_credentials()
             settings = get_settings()
-            string_session = settings.get("TELETHON_STRING_SESSION", "").strip() if not force_new else ""
+            string_session = (os.environ.get("TELETHON_STRING_SESSION", "").strip() or settings.get("TELETHON_STRING_SESSION", "").strip()) if not force_new else ""
             if string_session and string_session != "None":
                 self.client = TelegramClient(StringSession(string_session), api_id, api_hash, loop=self.loop)
             elif os.path.exists(SESSION_PATH + ".session") and not force_new:
@@ -566,13 +566,74 @@ class TelethonManager:
         except Exception as ex:
             print(f"[Telethon Audit] Global error: {ex}", flush=True)
 
+    async def _startup_backfill(self, days_back: int = 10):
+        """Non-destructive backfill of recent days on startup so container restarts NEVER lose recent orders."""
+        try:
+            tz_th = timezone(timedelta(hours=7))
+            since_dt = (datetime.now(tz_th) - timedelta(days=days_back)).replace(tzinfo=None)
+            sku_cost_map = get_sku_cost_map()
+            settings = get_settings()
+            targets = [
+                ("online", int(settings.get("TELEGRAM_ONLINE_CHAT_ID") or -4242902075)),
+                ("kkc", int(settings.get("TELEGRAM_KKC_CHAT_ID") or -5366638194)),
+                ("udn", int(settings.get("TELEGRAM_UDN_CHAT_ID") or -5325611582)),
+                ("korat", int(settings.get("TELEGRAM_KORAT_CHAT_ID") or -5260539289)),
+            ]
+            # Warm dialog cache
+            try:
+                async for _ in self.client.iter_dialogs(limit=60):
+                    pass
+            except Exception:
+                pass
+            total_imp = 0
+            for ch_name, cid in targets:
+                try:
+                    async for msg in self.client.iter_messages(cid, limit=400):
+                        th_dt = msg.date.astimezone(tz_th)
+                        if th_dt.replace(tzinfo=None) < since_dt:
+                            break
+                        text = msg.text or msg.message or ""
+                        if not text.strip():
+                            continue
+                        sender = None
+                        try:
+                            sender = await msg.get_sender()
+                        except Exception:
+                            pass
+                        if _is_bot_message(sender, msg):
+                            continue
+                        if any(k in text for k in ["สรุปออเดอร์", "ปลายทาง", "โอน", "รหัสสินค้า", "เงินสด"]):
+                            d_str = extract_business_date(th_dt, text)
+                            time_str = th_dt.strftime("%Y-%m-%d %H:%M:%S")
+                            sender_name = (getattr(sender, "first_name", "") or getattr(sender, "title", "")) if sender else ""
+                            p = parse_order_message(
+                                text=text,
+                                source_channel=ch_name,
+                                sku_cost_map=sku_cost_map,
+                                sender_name=sender_name,
+                                order_date=d_str,
+                                order_time=time_str,
+                                message_id=str(msg.id),
+                            )
+                            if p and save_order_to_db(p):
+                                total_imp += 1
+                except Exception as ex_ch:
+                    print(f"[Telethon Backfill] {ch_name} warn: {ex_ch}", flush=True)
+            print(f"[Telethon Backfill] ✅ Restored/verified {total_imp} orders across last {days_back} days", flush=True)
+        except Exception as ex:
+            print(f"[Telethon Backfill] Global error: {ex}", flush=True)
+
     async def _auto_sync_loop(self):
-        """Periodic auto-audit and reconciliation every 30 seconds"""
+        """Periodic auto-audit and reconciliation every 30 seconds + automatic 10-day backfill on startup."""
         print("[Telethon] 🔄 Auto-Audit Heartbeat active (interval: 30s)", flush=True)
+        did_startup_backfill = False
         while True:
-            await asyncio.sleep(30)
+            await asyncio.sleep(15 if not did_startup_backfill else 30)
             try:
                 if self.client and await self.client.is_user_authorized():
+                    if not did_startup_backfill:
+                        did_startup_backfill = True
+                        await self._startup_backfill(days_back=10)
                     await self._run_daily_audit()
             except Exception as ex:
                 pass

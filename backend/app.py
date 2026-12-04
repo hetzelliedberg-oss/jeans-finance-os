@@ -82,17 +82,11 @@ def _keepalive_loop():
         time.sleep(600)
 
 def _backup_db_to_github():
-    """Push DB binary to GitHub every night at 02:00 so data survives Render restarts"""
+    """Push DB binary to GitHub every 2 hours with [skip render] so backups NEVER trigger Render restarts"""
     import sqlite3, tempfile
     while True:
+        time.sleep(7200)
         now = datetime.now()
-        # Sleep until next 02:00
-        next_2am = now.replace(hour=2, minute=0, second=0, microsecond=0)
-        if now >= next_2am:
-            next_2am = next_2am + timedelta(days=1)
-        wait_sec = (next_2am - now).total_seconds()
-        print(f"[DB Backup] Next backup at 02:00 (in {wait_sec/3600:.1f}h)", flush=True)
-        time.sleep(wait_sec)
 
         token = GH_TOKEN or get_settings().get("GH_TOKEN", "")
         if not token:
@@ -121,7 +115,7 @@ def _backup_db_to_github():
             sha = r.json().get("sha", "")
             
             payload = {
-                "message": f"[auto] DB backup {datetime.now().strftime('%Y-%m-%d %H:%M')}",
+                "message": f"[auto] DB backup {datetime.now().strftime('%Y-%m-%d %H:%M')} [skip render]",
                 "content": content,
                 "branch": "main"
             }
