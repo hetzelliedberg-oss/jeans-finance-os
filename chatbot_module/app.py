@@ -818,7 +818,7 @@ async def poller_loop() -> None:
                     conv_now = get_conversation(psid)
                     if conv_now and (conv_now.get("status") == "OPEN" or (conv_now.get("status") == "WON" and new_customer_msg)):
                         asyncio.create_task(process_customer_turn(psid, trigger_type="INSTANT_REPLY"))
-                elif False and auto_pilot and last_role == "admin" and new_comment_bot_msg and not is_turn_locked:  # Disabled per owner: never fire auto comment-bot followup during Live
+                elif auto_pilot and last_role == "admin" and new_comment_bot_msg and not is_turn_locked:
                     cb_mid, cb_text, cb_at = new_comment_bot_msg
                     cb_dt = parse_iso_dt(cb_at)
                     if cb_dt and (datetime.now(timezone.utc) - cb_dt).total_seconds() <= 900:
