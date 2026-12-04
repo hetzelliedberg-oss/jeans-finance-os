@@ -925,7 +925,15 @@ def _build_fallback_3enter(
         return [e1, e2, e3]
 
     if ask_size_chart:
-        e1 = "มีครบไซส์ M ถึง 4XL เอว 26–42 นิ้วเลยค่ะ"
+        e1 = (
+            "ตารางไซส์ M-4XL ค่ะพี่\n"
+            "M เอว 26-28 สะโพก 36-38\n"
+            "L เอว 28-30 สะโพก 38-40\n"
+            "XL เอว 30-32 สะโพก 40-42\n"
+            "2XL เอว 32-34 สะโพก 42-44\n"
+            "3XL เอว 34-36 สะโพก 44-46\n"
+            "4XL เอว 38-40 สะโพก 48-50 นิ้วค่ะ"
+        )
         e2 = (
             "ผ้ายีนส์ยืดนิ่ม โปร 2 ตัว 2,400 ส่งฟรีค่ะ"
             if (branch == "ONLINE" and allow_2400)
@@ -1207,14 +1215,21 @@ def pick_images_for_reply(
     if is_followup or not messages:
         return []
     last_c = next(((m.get("text") or "").strip().lower() for m in reversed(messages) if m.get("sender_role") == "customer"), "")
+    # 1) ALWAYS send SIZE_CHART when customer explicitly asks for size chart (NEVER block just because admin sent a product photo!)
+    already_sent_chart = any(
+        m.get("sender_role") in ("admin", "bot") and ("ตารางไซส์ M" in (m.get("text") or "") or "[BOT_SENT_IMAGE]" in (m.get("text") or ""))
+        for m in messages[-4:]
+    )
+    if "SIZE_CHART" in CURATED_ATTACHMENTS and re.search(r"(ตารางไซ|ตารางขนาด|ขอตาราง|ดูตาราง|ขอดูไซ|ขอดูขนาด)", last_c):
+        if not already_sent_chart:
+            return [f"attachment_id:{CURATED_ATTACHMENTS['SIZE_CHART']}"]
+        return []
     recent_page_imgs = any(
-        m.get("sender_role") in ("admin", "bot") and ("[ADMIN_SENT_IMAGE]" in (m.get("text") or "") or "ตารางไซส์ M" in (m.get("text") or ""))
+        m.get("sender_role") in ("admin", "bot") and "[ADMIN_SENT_IMAGE]" in (m.get("text") or "")
         for m in messages[-6:]
     )
     if recent_page_imgs:
         return []
-    if "SIZE_CHART" in CURATED_ATTACHMENTS and re.search(r"(ตารางไซ|ตารางขนาด|ขอตาราง|ดูตาราง|ขอดูไซ|ขอดูขนาด)", last_c):
-        return [f"attachment_id:{CURATED_ATTACHMENTS['SIZE_CHART']}"]
     if ad_photo_urls and re.search(r"(ขอดูรูป|ขอดูสี|มีกี่สี|ขอดูงานจริง|ขอดูชัด|ส่งรูป|ดูสีจริง|ดูรูปจริง)", last_c):
         return [u for u in ad_photo_urls[:2] if u]
     return []
