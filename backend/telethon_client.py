@@ -75,7 +75,7 @@ class TelethonManager:
             elif os.path.exists(SESSION_PATH + ".session") and not force_new:
                 self.client = TelegramClient(SESSION_PATH, api_id, api_hash, loop=self.loop)
             else:
-                self.client = TelegramClient(SESSION_PATH, api_id, api_hash, loop=self.loop)
+                self.client = TelegramClient(StringSession(""), api_id, api_hash, loop=self.loop)
 
         if not self.client.is_connected():
             try:
@@ -173,7 +173,7 @@ class TelethonManager:
                     pass
 
                 try:
-                    session_str = self.client.session.save()
+                    session_str = StringSession.save(self.client.session)
                     if session_str:
                         update_setting("TELETHON_STRING_SESSION", session_str)
                         print(f"[Telethon] Permanent StringSession saved to database ({len(session_str)} chars)", flush=True)
