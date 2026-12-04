@@ -364,7 +364,7 @@ class MetaClient:
         psid: str,
         bubbles: List[str],
         dry_run: bool = True,
-        delay_sec: float = 0.5,
+        delay_sec: float = 0.25,
         image_url: Optional[str] = None,
         image_urls: Optional[List[str]] = None,
     ) -> Dict[str, Any]:
@@ -395,7 +395,8 @@ class MetaClient:
         for idx, text in enumerate(clean_bubbles):
             if idx == 0:
                 self._send_typing(psid, token)
-            await asyncio.sleep(0.2 if idx == 0 else delay_sec)
+            if idx > 0:
+                await asyncio.sleep(delay_sec)
             ok, info = await asyncio.to_thread(self.send_single_text, psid, text)
             if ok:
                 msg_ids.append(info)

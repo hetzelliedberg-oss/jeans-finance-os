@@ -876,7 +876,7 @@ async def poller_loop() -> None:
             await asyncio.sleep(1)
         except Exception as e:
             print(f"[PollerLoop] Error: {e}")
-            await asyncio.sleep(30)
+            await asyncio.sleep(5)
 
 
 BKK_TZ = timezone(timedelta(hours=7))
