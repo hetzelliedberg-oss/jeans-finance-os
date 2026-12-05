@@ -803,7 +803,7 @@ async def poller_loop() -> None:
                     if not (existing and existing.get("status") in ("WON", "BLACKLISTED", "CLOSED_GRACEFULLY")):
                         upsert_data["status"] = "ADMIN_REPLIED"
                         upsert_data["next_followup_at"] = None
-                elif last_role == "customer" and (new_customer_msg or recover_unanswered) and (not existing or existing.get("status") != "BLACKLISTED"):
+                elif last_role == "customer" and (new_customer_msg or recover_unanswered) and (not existing or existing.get("status") not in ("BLACKLISTED", "HANDOFF") or new_customer_msg):
                     if admin_billed_active:
                         upsert_data["status"] = "WON"
                         upsert_data["next_followup_at"] = None
