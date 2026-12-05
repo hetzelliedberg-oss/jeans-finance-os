@@ -1614,11 +1614,11 @@ def generate_3enter_reply(
             now_ts = time.time()
             cand_models = [
                 m for m in dict.fromkeys([
+                    "gemini-3.5-flash",
                     "gemini-2.5-flash",
                     "gemini-flash-latest",
-                    "gemini-2.5-pro",
-                    model_name,
                     "gemini-3-flash-preview",
+                    model_name,
                     "gemini-flash-lite-latest",
                 ])
                 if m and now_ts >= _m429.get(m, 0.0)
