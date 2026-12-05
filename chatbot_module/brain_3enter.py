@@ -1420,7 +1420,7 @@ def generate_3enter_reply(
             session_24h_msgs = _recent_session_messages(messages or [], hours=24)
             session_24h_txt = " ".join((m.get("text") or "") for m in session_24h_msgs)
             price_scan_blob = f"{ad_context} {session_24h_txt}"
-            chat_has_1999 = bool(re.search(r"(?:1,?999|โปรเซนทรัล\s*1\s*แถม\s*1|Live\s*โปร\s*1\s*แถม\s*1)", price_scan_blob, re.I))
+            chat_has_1999 = bool(re.search(r"(?:1,?999|โปรเซนทรัล\s*1\s*แถม\s*1|Live\s*โปร\s*1\s*แถม\s*1|1\s*แถม\s*1|โปรไลฟ์|คละทุกรุ่น)", price_scan_blob, re.I))
             chat_has_2300 = (not chat_has_1999) and bool(re.search(r"(?:2,?300|ได้ฟรี\s*1|รวม\s*3\s*ชิ้น)", price_scan_blob))
             chat_has_1950 = (not chat_has_1999) and (not chat_has_2300) and bool(re.search(r"(?:1\s*แถม\s*1|1,?950)", price_scan_blob))
             chat_has_1090 = bool(re.search(r"(?:\b1,?090\b|\b2,?100\b|สี่ส่วน|ยาว\s*26|XRP70)", price_scan_blob, re.I))
