@@ -414,7 +414,13 @@ def parse_structured_storefront_order(text: str, sku_cost_map: Dict[str, float],
     if not sku_line:
         return None
 
-    raw_skus = [s.strip() for s in re.split(r'[/+]\s*|-(?=(?:AR|XRP|JA|[A-Za-z]{2,})\d+)|,\s*(?=(?:AR|XRP|[A-Za-z]{2,})\d+)|(?<=\))(?=(?:AR|XRP|JA|[A-Za-z]{2,})\d+)', sku_line, flags=re.IGNORECASE) if s.strip()]
+    # Robust SKU extraction: if multiple known SKU codes appear in sku_line (even space-separated or inside freebie notes),
+    # extract every SKU code cleanly (skip for exchanges like "XRP12 เป็น XRP01").
+    _explicit_skus = re.findall(r'(?:XRP|AR|JA|XP|XR)\s*\d+', sku_line, flags=re.IGNORECASE) if "เป็น" not in sku_line else []
+    if len(_explicit_skus) >= 2:
+        raw_skus = [re.sub(r'\s+', '', code).upper() for code in _explicit_skus]
+    else:
+        raw_skus = [s.strip() for s in re.split(r'[/+]\s*|-(?=(?:AR|XRP|JA|[A-Za-z]{2,})\d+)|,\s*(?=(?:AR|XRP|[A-Za-z]{2,})\d+)|(?<=\))(?=(?:AR|XRP|JA|[A-Za-z]{2,})\d+)', sku_line, flags=re.IGNORECASE) if s.strip()]
     raw_sizes = [s.strip() for s in re.split(r'[/,]\s*', sz_line) if s.strip()]
     if len(raw_skus) == 1 and len(raw_sizes) > 1:
         raw_skus = raw_skus * len(raw_sizes)
