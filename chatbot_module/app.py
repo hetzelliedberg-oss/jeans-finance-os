@@ -55,13 +55,13 @@ _AD_POST_CACHE: Dict[str, str] = {}
 
 
 def _get_followup_delays() -> List[int]:
-    raw = get_settings().get("followup_delays_min", "120,360")
+    raw = get_settings().get("followup_delays_min", "15,45,120,240")
     out = []
     for part in raw.split(","):
         part = part.strip()
         if part.isdigit():
             out.append(int(part))
-    return (out or [120, 360])[:2]
+    return (out or [15, 45, 120, 240])[:4]
 
 
 def _compute_next_followup_iso(stage: int) -> Optional[str]:
@@ -83,7 +83,7 @@ async def process_customer_turn(psid: str, trigger_type: str = "INSTANT_REPLY") 
             "",
         )
         settings = get_settings()
-        max_fup = min(int(settings.get("max_auto_followups", "2") or "2"), 2)
+        max_fup = min(int(settings.get("max_auto_followups", "4") or "4"), 4)
         is_followup = trigger_type == "FOLLOWUP"
 
         grill = grill_conversation(

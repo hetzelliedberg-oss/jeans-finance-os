@@ -450,10 +450,10 @@ def grill_conversation(
             (parse_iso_dt(m.get("created_at")) for m in reversed(messages) if m.get("sender_role") in ("bot", "admin") and parse_iso_dt(m.get("created_at"))),
             None,
         )
-        if last_page_dt_fup and (datetime.now(timezone.utc) - last_page_dt_fup).total_seconds() < 5400:
+        if last_page_dt_fup and (datetime.now(timezone.utc) - last_page_dt_fup).total_seconds() < 900:
             return {
                 "decision": "BLOCK",
-                "reason": "Anti-spam cooldown: Page already sent a message within 90m",
+                "reason": "Anti-spam cooldown: Page already sent a message within 15m",
                 "branch": branch,
                 "intent": intent,
                 "already_covered": covered,
@@ -678,7 +678,7 @@ def grill_conversation(
             if prev_dt is None or abs((mdt - prev_dt).total_seconds()) >= 1200:
                 rounds += 1
                 prev_dt = mdt
-        if rounds >= 2:
+        if rounds >= 4:
             return {
                 "decision": "BLOCK",
                 "end_conversation": True,
