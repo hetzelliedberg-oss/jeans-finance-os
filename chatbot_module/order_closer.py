@@ -121,13 +121,13 @@ def extract_order_from_chat(
     )
     m_fb_pay = re.search(r"ส่งการชำระเงินจำนวน\s*[฿]?\s*([\d,]+)", recent_cust_block)
     m_admin_quote = re.search(
-        r"(?:โอน|ลด|ยอด|ราคา|เหลือ|ตัวละ|หลุดมา|เสื้อ\+กางเกง|รวม)\D{0,15}(1[,]?590|1[,]?290|1[,]?250|1[,]?200|1[,]?190|1[,]?150|1[,]?090|1[,]?050|2[,]?400|2[,]?300|2[,]?200|990|950|890)",
+        r"(?:โอน|ลด|ยอด|ราคา|เหลือ|ตัวละ|หลุดมา|เสื้อ\+กางเกง|เซต|ทั้งชุด|1\s*แถม\s*1|รวม)\D{0,15}(2[,]?400|2[,]?300|2[,]?200|2[,]?100|1[,]?999|1[,]?950|1[,]?590|1[,]?390|1[,]?290|1[,]?250|1[,]?200|1[,]?190|1[,]?150|1[,]?100|1[,]?090|1[,]?050|990|950)",
         recent_quote_ctx,
     )
     if m_admin_quote and (not cust_wants_multi) and int(m_admin_quote.group(1).replace(",", "")) >= 2000:
-        # Never let a 2-pair promo quote (2,400) override a single-item 1,290 order
+        # Never let a 2-pair promo quote (2,400) override a single-item order
         m_admin_quote = re.search(
-            r"(?:โอน|ลด|ยอด|ราคา|เหลือ|ตัวละ|หลุดมา|เสื้อ\+กางเกง|รวม)\D{0,15}(1[,]?590|1[,]?290|1[,]?250|1[,]?200|1[,]?190|1[,]?150|1[,]?090|1[,]?050|990|950|890)",
+            r"(?:โอน|ลด|ยอด|ราคา|เหลือ|ตัวละ|หลุดมา|เสื้อ\+กางเกง|เซต|ทั้งชุด|1\s*แถม\s*1|รวม)\D{0,15}(1[,]?999|1[,]?950|1[,]?590|1[,]?390|1[,]?290|1[,]?250|1[,]?200|1[,]?190|1[,]?150|1[,]?100|1[,]?090|1[,]?050|990|950)",
             recent_quote_ctx,
         )
     m_sched = re.search(r"(?:ส่ง(?:วันที่)?|สะดวกรับวันที่|นัดรับ(?:วันที่)?)\s*[,]?\s*(\d{1,2}(?:\s*(?:พ\.?ย\.?|ธ\.?ค\.?|ม\.?ค\.?|พฤศจิกา(?:ยน)?|ธันวา|มกรา))?)", cust_joined)
@@ -138,6 +138,12 @@ def extract_order_from_chat(
     elif m_admin_quote:
         amount = int(m_admin_quote.group(1).replace(",", ""))
         explicit_amount = True
+    elif re.search(r"(?:1,?999|โปรเซนทรัล\s*1\s*แถม\s*1|1\s*แถม\s*1)", non_template_joined):
+        amount = 1999
+        explicit_amount = True
+    elif "1390" in non_template_joined or "1,390" in non_template_joined:
+        amount = 1390
+        explicit_amount = True
     elif "1590" in non_template_joined or "1,590" in non_template_joined:
         amount = 1590
         explicit_amount = True
@@ -145,7 +151,7 @@ def extract_order_from_chat(
         amount = 1190
         explicit_amount = True
     elif "1090" in non_template_joined or "1,090" in non_template_joined:
-        amount = 1090
+        amount = 2100 if cust_wants_multi else 1090
         explicit_amount = True
     elif cust_wants_multi:
         amount = 2400
@@ -280,10 +286,15 @@ def close_and_record_order(
     short_name = (customer_name or "พี่").split()[0]
     sched = order.get("scheduled_date")
     needs_size = order.get("items", "").endswith("รอระบุไซส์")
+    pay_line = (
+        f"• ยอดชำระ: {order['amount']:,} บาท ({order['payment_method']})"
+        if order.get("explicit_amount")
+        else f"• ชำระแบบ: {order['payment_method']} (ส่งฟรี EMS)"
+    )
     summary_card = (
         f"📋 สรุปออเดอร์การสั่งซื้อ\n"
         f"• รายการ: {order['items']}\n"
-        f"• ยอดชำระ: {order['amount']:,} บาท ({order['payment_method']})\n"
+        f"{pay_line}\n"
         f"• ชื่อผู้รับ: {order['recipient_name']}\n"
         f"• ที่อยู่: {order['address']}\n"
         f"• เบอร์โทร: {order['phone']}"
