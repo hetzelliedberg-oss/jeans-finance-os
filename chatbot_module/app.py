@@ -203,7 +203,20 @@ async def process_customer_turn(psid: str, trigger_type: str = "INSTANT_REPLY") 
                 conv.get("ad_name") or "",
                 dry_run,
             )
-            # Customer already sent address/phone/transfer -> stop bot silently in THIS chat only & let human admin step in!
+            order_obj = closed.get("order") or {}
+            confirm_bubbles = closed.get("confirm_bubbles") or []
+            # TRUE SOLO ORDER CLOSER: send confirmation card automatically when real phone + address were extracted!
+            sent_confirm = False
+            has_real_contact = bool(order_obj.get("phone") and order_obj.get("address") and len(str(order_obj.get("address"))) >= 10)
+            if confirm_bubbles and has_real_contact:
+                send_res = await meta_client.send_3enter_sequence(psid, confirm_bubbles, dry_run=dry_run)
+                if not dry_run and send_res.get("ok"):
+                    sent_confirm = True
+                    now_c = utc_now_iso()
+                    sids = send_res.get("msg_ids") or []
+                    for idx, b_text in enumerate(confirm_bubbles):
+                        mid = sids[idx] if idx < len(sids) else f"bot_ord_{psid}_{now_c}_{idx}"
+                        save_message(mid, psid, "bot", b_text, now_c)
             upsert_conversation(
                 {
                     "psid": psid,
@@ -213,15 +226,16 @@ async def process_customer_turn(psid: str, trigger_type: str = "INSTANT_REPLY") 
                     "next_followup_at": None,
                 }
             )
+            mode_tag = "SOLO_CONFIRMED" if sent_confirm else "Silent handoff to human admin"
             log_grill(
                 psid,
                 conv.get("customer_name", "ลูกค้า"),
                 trigger_type,
                 "HANDOFF_ORDER",
-                f"{grill['reason']} (Silent handoff to human admin) | Order #{closed['order']['id']} ({closed['order']['items']} {closed['order']['amount']}฿)",
-                [],
+                f"{grill['reason']} ({mode_tag}) | Order #{order_obj.get('id')} ({order_obj.get('items')} {order_obj.get('amount')}฿)",
+                confirm_bubbles if sent_confirm else [],
             )
-            return {"decision": "HANDOFF_ORDER", "order": closed["order"], "bubbles": []}
+            return {"decision": "HANDOFF_ORDER", "order": order_obj, "bubbles": confirm_bubbles if sent_confirm else []}
 
         if decision == "HANDOFF_ESCALATE":
             last_cust_msg = next(
@@ -811,8 +825,8 @@ async def poller_loop() -> None:
                         upsert_data["status"] = "OPEN" if (is_recent_msg and is_after_boot) else "SYNCED_OLD"
                         upsert_data["followup_stage"] = 0
                         upsert_data["next_followup_at"] = None
-                elif last_role == "admin" and (not existing or new_human_admin_msg or existing.get("status") in ("OPEN", "ADMIN_REPLIED", "HANDOFF", "HANDOFF_ALERTED", "HANDOFF_CRITICAL")):
-                    if not (existing and existing.get("status") in ("WON", "BLACKLISTED", "CLOSED_GRACEFULLY")):
+                elif last_role == "admin" and (not existing or new_human_admin_msg or existing.get("status") in ("OPEN", "ADMIN_REPLIED")):
+                    if not (existing and existing.get("status") in ("WON", "BLACKLISTED", "CLOSED_GRACEFULLY", "HANDOFF", "HANDOFF_ALERTED", "HANDOFF_CRITICAL")):
                         admin_idle_sec = (now_utc - admin_dt).total_seconds() if admin_dt else 999999
                         if (not admin_billed_active) and admin_idle_sec > 600 and cust_dt and cust_age_sec <= 82800:
                             upsert_data["status"] = "WAITING_REPLY"

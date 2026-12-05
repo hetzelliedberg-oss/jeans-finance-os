@@ -1564,6 +1564,13 @@ def generate_3enter_reply(
                 fact_hints.append(f"ลูกค้าเอว {facts_check.get('waist')} นิ้ว เกินไซส์ใหญ่สุดของร้าน (4XL เอว 38-42) ต้องแจ้งตรงๆ อย่างสุภาพว่าใหญ่สุดคือ 4XL")
             if facts_check.get("waist_too_small"):
                 fact_hints.append(f"ลูกค้าเอว {facts_check.get('waist')} นิ้ว เล็กกว่าไซส์เล็กสุดของร้าน (M เอว 26-28) ต้องแจ้งตรงๆ อย่างสุภาพ")
+            # Explicit HOT / WARM sales funnel stage signal so AI closes solo!
+            if re.search(r"(ปลายทาง|cod|เก็บเงินปลายทาง)", latest_cust_line or "", re.I):
+                fact_hints.append("🔥 HOT LEAD (เลือกเก็บปลายทางแล้ว) -> ยืนยันส่งฟรีไม่บวกเพิ่ม + ขอชื่อ-ที่อยู่-เบอร์โทรปิดบิลทันที!")
+            elif re.search(r"(โอนค่ะ|โอนครับ|โอนเลย|ขอเลขบัญชี|เลขบัญชี|พร้อมโอน)", latest_cust_line or "", re.I):
+                fact_hints.append("🔥 HOT LEAD (เลือกโอนแล้ว) -> ส่งบัญชี กรุงไทย 752-0-608832 สุพัตรา จันทร์ดัด + ขอสลิปพร้อมชื่อ-ที่อยู่-เบอร์โทรทันที!")
+            elif facts_check.get("waist") or facts_check.get("size"):
+                fact_hints.append("🔥 WARM-HOT LEAD (บอกเอว/ไซส์แล้ว) -> ล็อกไซส์เป๊ะ + อัพเซลคู่ 2 ตัว + ขอโอน/ปลายทางพร้อมชื่อ-ที่อยู่-เบอร์โทรปิดบิลทันที!")
             fact_hint_str = (" | ".join(fact_hints)) if fact_hints else "ยังไม่มีสัดส่วนชัดเจน (ถ้าลูกค้าถามไซส์ให้ถามเอว/สะโพก)"
 
             prompt = f"""คุณคือ "เซียนแอดมินปิดการขายคนจริง" ของร้าน Jeans Around พูดจาเป็นธรรมชาติเหมือนคนพิมพ์แชทจริงๆ (ห้ามใช้ภาษาหุ่นยนต์/ภาษาทางการแข็งๆ ห้ามขึ้นต้นซ้ำซากแบบเทมเพลต) ใช้แทนตัวว่า "หนู" หรือตอบกระชับเป็นกันเอง เรียกลูกค้าว่า "พี่{_clean_short_name(customer_name)}" (ไม่จำเป็นต้องเรียกชื่อทุกประโยค)
