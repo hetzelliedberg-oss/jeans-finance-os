@@ -444,7 +444,7 @@ def grill_conversation(
     intent = detect_intent(last_cust_text, is_followup=is_followup)
     covered = analyze_already_covered(active_msgs)
 
-    # 0. Smart Anti-Spam Cooldown for FOLLOWUP: never double-text within 90m (1.5h), while allowing 8-Step same-day closes
+    # 0. Hard Anti-Spam Cooldown for FOLLOWUP: NEVER double/triple-text if Page ALREADY sent a message within 2 hours!
     if is_followup and messages:
         last_page_dt_fup = next(
             (parse_iso_dt(m.get("created_at")) for m in reversed(messages) if m.get("sender_role") in ("bot", "admin") and parse_iso_dt(m.get("created_at"))),
@@ -453,7 +453,7 @@ def grill_conversation(
         if last_page_dt_fup and (datetime.now(timezone.utc) - last_page_dt_fup).total_seconds() < 900:
             return {
                 "decision": "BLOCK",
-                "reason": "Anti-spam cooldown: Page already sent a message within 15m",
+                "reason": "Anti-spam cooldown: Page already sent a message within 15m -> wait for 8-step schedule",
                 "branch": branch,
                 "intent": intent,
                 "already_covered": covered,
@@ -514,31 +514,12 @@ def grill_conversation(
             "already_covered": covered,
         }
 
-    # Also silence permanently if human admin apologized for AI/auto-reply OR thread is tailoring/restock-wait
-    recent_admin_joined = " ".join((m.get("text") or "") for m in active_msgs[-10:] if m.get("sender_role") == "admin")
-    admin_stop_pats = (
-        r"ai\s*ช่วยตอบ", r"ai\s*ตอบ", r"ข้อความอัตโนมัติ", r"ตอบอัตโนมัติ",
-        r"ขออภัย.{0,15}(?:ai|บอท|ระบบ)", r"ขอโทษ.{0,15}(?:ai|บอท|ระบบ)",
-        r"ช่างแก้", r"ของมา.{0,12}แจ้ง",
-    )
-    if any(re.search(p, recent_admin_joined, re.IGNORECASE) for p in admin_stop_pats):
-        return {
-            "decision": "BLOCK",
-            "blacklist": True,
-            "end_conversation": True,
-            "reason": "Human admin apologized for AI or marked tailoring/restock-wait -> Silence bot permanently in this chat",
-            "branch": branch,
-            "intent": intent,
-            "already_covered": covered,
-        }
-
     # Explicit customer defer/closing ("เดี๋ยวสิ้นเดือนทักไปสั่ง", "ไว้ก่อน", "สั่งออนไลน์แล้วรอรับของ") ->
     # STOP immediately & close gracefully (NEVER push sales or fire follow-ups!)
     defer_or_ordered_pats = (
         r"สิ้นเดือน", r"เงินเดือนออก", r"เดี๋ยวทักไปสั่ง", r"เดี๋ยวค่อยสั่ง", r"ค่อยสั่ง",
-        r"ไว้ก่อน", r"ยังก่อน", r"^\s*ยัง(?:ค่ะ|คะ|ค่า|จ้า|ครับ|คับ)?\s*$", r"เดี๋ยวค่อย", r"รอเงิน", r"ค่อยทัก", r"ทักไปใหม่",
-        r"ไว้ทีหลัง", r"ดูไว้ก่อน", r"คิดดูก่อน", r"ไว้โอกาสหน้า", r"ยังไม่รีบ",
-        r"เดี๋ยวไปดู", r"เดวไปดู", r"เด่วไปดู", r"ไปดูที่ร้าน", r"เข้ามาที่ร้าน",
+        r"ไว้ก่อน", r"ยังก่อน", r"เดี๋ยวค่อย", r"รอเงิน", r"ค่อยทัก", r"ทักไปใหม่",
+        r"ไว้ทีหลัง", r"ดูไว้ก่อน", r"ขอคิดดูก่อน", r"ไว้โอกาสหน้า", r"ยังไม่รีบ",
         r"สั่งแล้ว", r"สั่งออนไลน์แล้ว", r"สั่งไปแล้ว", r"รอรับของ", r"รอของ",
     )
     if any(re.search(p, last_cust_text, re.IGNORECASE) for p in defer_or_ordered_pats) or (
@@ -647,11 +628,7 @@ def grill_conversation(
         )
         for idx, m in enumerate(messages)
     )
-    if (covered.get("sent_no_size") or any(
-        any(k in (m.get("text") or "") for k in ("เกินไซส์", "ไว้โอกาสหน้า", "รองรับเอวไม่เกิน", "ใหญ่สุดของร้าน", "จะแน่นไปค่ะ"))
-        for m in active_msgs[-6:]
-        if m.get("sender_role") in ("admin", "bot")
-    )) and (is_followup or last_cust_text == "[STICKER]" or len(last_cust_text) <= 20):
+    if covered.get("sent_no_size") and (last_cust_text == "[STICKER]" or len(last_cust_text) <= 20):
         return {
             "decision": "BLOCK",
             "end_conversation": True,
@@ -660,33 +637,6 @@ def grill_conversation(
             "intent": intent,
             "already_covered": covered,
         }
-    # Anti-spam: on FOLLOWUP, never send if page/admin already sent 2+ unanswered follow-up rounds (>30m apart)
-    if is_followup:
-        trailing_page_msgs = []
-        for m in reversed(active_msgs):
-            if m.get("sender_role") == "customer":
-                break
-            if m.get("sender_role") in ("admin", "bot"):
-                trailing_page_msgs.append(m)
-        # Count distinct rounds separated by >= 20 min
-        rounds = 0
-        prev_dt = None
-        for m in reversed(trailing_page_msgs):
-            mdt = parse_iso_dt(m.get("created_at") or "")
-            if mdt is None:
-                continue
-            if prev_dt is None or abs((mdt - prev_dt).total_seconds()) >= 1200:
-                rounds += 1
-                prev_dt = mdt
-        if rounds >= 4:
-            return {
-                "decision": "BLOCK",
-                "end_conversation": True,
-                "reason": f"Anti-spam: Page/admin already sent {rounds} unanswered follow-up rounds -> Stop nagging",
-                "branch": branch,
-                "intent": intent,
-                "already_covered": covered,
-            }
     if last_cust_text == "[STICKER]":
         if len(customer_msgs) <= 1 and not has_any_page_reply and conv_meta.get("status") not in ("WON", "CLOSED_GRACEFULLY"):
             pass  # Fresh Ad/Page first-turn Like/Sticker -> reply once with Ad context!
@@ -707,11 +657,9 @@ def grill_conversation(
             "intent": intent,
             "already_covered": covered,
         }
-    # Thai FB "." / ".." / "..." interest ping on active Ad chat -> NEVER block as closing!
-    is_dot_interest = bool(re.fullmatch(r"[\.\,]+", (last_cust_text or "").strip())) and conv_meta.get("status") not in ("WON", "CLOSED_GRACEFULLY")
     cleaned_ack = re.sub(r"[\s\.!?,]+", "", last_cust_text.lower())
     ack_remainder = re.sub(r"(ขอบพระคุณ|ขอบคุณ|รับทราบ|โอเคร|โอเค|ได้เลย|ได้จ้า|okay|ok|สาธุ|เยี่ยม|มาก|จ้า|จ้ะ|ค่ะ|คะ|ค่า|ครับ|นะ|น้า|ดี|👍|🙏|❤️)", "", cleaned_ack)
-    if (not is_dot_interest) and (not last_cust_text or cleaned_ack in CLOSING_ACK_EXACT or (len(cleaned_ack) <= 30 and not ack_remainder)):
+    if not last_cust_text or cleaned_ack in CLOSING_ACK_EXACT or (len(cleaned_ack) <= 30 and not ack_remainder):
         return {
             "decision": "BLOCK",
             "end_conversation": True,
@@ -878,8 +826,8 @@ def grill_conversation(
                 "already_covered": covered,
             }
         stage = int(conv_meta.get("followup_stage") or 0)
-        soft_pause_cues = ["ยังไม่รีบ", "ยังไม่รีบร้อน", "รอเงิน", "ขอตัดสินใจ", "คิดดูก่อน", "เดี๋ยวแวะ", "เดี๋ยวไปดู", "เข้ามาที่ร้าน", "วันหลัง", "มีโอกาสจะแวะ", "กลับโคราช", "ใส่ไม่ได้", "ไว้โอกาสหน้า"]
-        if any(k in all_cust_text for k in soft_pause_cues):
+        soft_pause_cues = ["ยังไม่รีบ", "ยังไม่รีบร้อน", "รอเงิน", "ขอตัดสินใจ", "เดี๋ยวแวะ", "วันหลัง", "มีโอกาสจะแวะ", "กลับโคราช", "ใส่ไม่ได้", "ไว้โอกาสหน้า"]
+        if stage >= 1 and any(k in all_cust_text for k in soft_pause_cues):
             return {
                 "decision": "BLOCK",
                 "end_conversation": True,

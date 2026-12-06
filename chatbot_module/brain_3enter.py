@@ -1327,13 +1327,9 @@ def generate_3enter_reply(
             return []
 
     facts_check = _extract_body_facts(last_c_raw, last_cust_only=last_c_raw)
-    # Smart Free-Tier Quota Optimizer:
-    # Reserve Gemini 3.1 Flash-Lite 100% for ALL live INSTANT_REPLY + hot early Follow-up stages (0..2);
-    # use crisp 3-Enter templates for late Follow-up stages (3..7) so 540 free req/day covers ~1,200+ turns/day at 0 THB!
+    # Use smart Gemini brain for ALL live replies AND ALL 8 follow-up steps (only explicit safe deterministic cases skip LLM)
     use_deterministic_only = (
-        not api_key
-        or intent in ("AFTER_SALES_THANKS", "SHIPPING_TRACKING")
-        or (is_followup and followup_stage >= 3)
+        intent in ("AFTER_SALES_THANKS", "SHIPPING_TRACKING")
     )
     if not use_deterministic_only:
         try:
@@ -1371,9 +1367,22 @@ def generate_3enter_reply(
             )
             past_size_matches = re.findall(r"\b(4XL|3XL|2XL|XL|L|M)\b", all_hist_txt.upper())
             past_size_hint = past_size_matches[-1] if past_size_matches else ""
+            # Detect past payment preference (โอน vs เก็บปลายทาง) so VIP Assumptive Close matches their exact habit!
+            pay_matches = re.findall(r"(ปลายทาง|cod|โอนแล้ว|โอนเงิน|สลิป|พร้อมเพย์|ยอดโอน)", all_hist_txt, re.I)
+            last_pay_tok = pay_matches[-1].lower() if pay_matches else ""
+            if last_pay_tok in ("ปลายทาง", "cod"):
+                past_pay_hint = "เก็บปลายทาง"
+                pay_close_example = "'จัดส่งแบบเก็บปลายทางเหมือนเดิมเลยนะคะพี่ ราคาเท่ากันส่งฟรีค่ะ'"
+            elif last_pay_tok:
+                past_pay_hint = "โอน"
+                pay_close_example = "'จัดส่งแบบโอนเหมือนเดิมเลยนะคะพี่ โอนแล้วส่งสลิปได้เลยค่า'"
+            else:
+                past_pay_hint = ""
+                pay_close_example = "'รับเป็นโอนหรือปลายทางดีคะพี่ ราคาเท่ากันส่งฟรีค่ะ'"
             addr_clause = f" | ที่อยู่เดิมที่ดึงได้จากแชท: \"{saved_addr_short}\"" if saved_addr_short else ""
+            pay_clause = f" | การจ่ายเดิม={past_pay_hint}" if past_pay_hint else ""
             vip_returning_rule = (
-                f"- กฎ VIP Assumptive Close (ลูกค้าเก่าเคยซื้อแล้ว! ไซส์เดิม={past_size_hint or 'เช็กจากแชทข้างบน'}{addr_clause}): ถ้าลูกค้าทักมาสนใจซื้อเพิ่ม (ไม่ได้มาตามของ/เปลี่ยนของ/เคลม/แจ้งได้รับของแล้ว) **ห้ามถามเอวหรือขอที่อยู่ใหม่ซ้ำ และห้ามถามคำถาม Yes/No ที่เปิดช่องให้ตอบ 'ไม่' (เช่น 'ส่งรอบวันนี้เลยไหมคะ' / 'รับไหมคะ') เด็ดขาด!** ให้พูดแบบคล้อยตามแล้วจบด้วยตัวเลือก A หรือ B เสมอ: (1) 'รุ่นนี้จัดไซส์เดิม {past_size_hint or 'เดิม'} ให้เลยนะคะพี่ ใส่สวยเป๊ะแน่นอน' | (2) 'จัดส่งที่อยู่เดิม ({saved_addr_short or 'ที่อยู่เดิม'}) รอบวันนี้ให้เลยนะคะ' | (3) 'รับเป็นโอนหรือปลายทางเหมือนเดิมดีคะพี่' (ห้ามพ่นตัวเลข 2,400/1,590/1,999 ถ้าไม่ตรงราคาในแชท 24 ชม.!)"
+                f"- กฎ VIP Assumptive Close เต็มรูปแบบ (ลูกค้าเก่าเคยซื้อแล้ว! ไซส์เดิม={past_size_hint or 'เช็กจากแชทข้างบน'}{pay_clause}{addr_clause}): ถ้าลูกค้าทักมาสนใจซื้อเพิ่ม (ไม่ได้มาตามของ/เปลี่ยนของ/เคลม/แจ้งได้รับของแล้ว) **ห้ามถามเอว ห้ามขอที่อยู่ใหม่ซ้ำ และห้ามถามคำถาม Yes/No ที่เปิดช่องให้ตอบ 'ไม่' (เช่น 'ส่งรอบวันนี้เลยไหมคะ' / 'รับไหมคะ') เด็ดขาด!** ให้พูดคล้อยตามตามข้อมูลเดิมของเขาทั้งหมด 3 Enter สั้นคม: (1) 'รุ่นนี้จัดไซส์เดิม {past_size_hint or 'เดิม'} ให้เลยนะคะพี่ ใส่สวยเป๊ะแน่นอน' | (2) 'จัดส่งที่อยู่เดิม ({saved_addr_short or 'ที่อยู่เดิม'}) รอบวันนี้ให้เลยนะคะ' | (3) {pay_close_example} (ถ้าเขาเคยโอนให้บอกโอนเลย ถ้าเคยปลายทางให้บอกปลายทางเลย! ห้ามพ่นตัวเลข 2,400/1,590/1,999 ถ้าไม่ตรงราคาในแชท 24 ชม.!)"
                 if has_past_purchase
                 else "- กฎ Master Closer 3 ขั้น (ห้ามถามคำถาม Yes/No ที่เปิดช่องให้ลูกค้าตอบว่า 'ไม่ซื้อ/ยังไม่รับ' เด็ดขาด!): (1) **ห้ามถาม '...เลยไหมคะ / รับไหมคะ / สนใจไหมคะ'** (เพราะลูกค้าจะตอบว่า 'ไม่'!) ให้เปลี่ยนเป็นประโยคคล้อยตาม + **Alternative Choice (ให้เลือก A หรือ B เสมอ)** เช่น 'รับเป็นสีเข้มหรือสีอ่อนดีคะ' / 'รับ 1 ตัวหรือรับคู่ 2 ตัวไว้สลับใส่ดีคะ' / 'จัดส่งฟรี EMS 1-2 วันถึง รับเป็นโอนหรือเก็บปลายทางดีคะพี่' | (2) **Risk Reversal ก่อนปิด** ถ้าลูกค้าลังเลให้ปลดล็อกใน 1 บรรทัด 'ผ้ายืดนิ่มเก็บพุง แกะเช็กก่อนได้ ใส่ไม่พอดีเปลี่ยนไซซ์ได้ค่ะ' | (3) **อัพเซลเฉพาะให้ตรงราคาในแชท 24 ชม. 100%** (1,290 -> 2 ตัว 2,400 / เซ็ตเสื้อ 1,590 | 1,090 -> 2 ตัว 2,100 | รุ่น 990/1,100 หรือไม่เห็นราคา -> ห้ามพ่นตัวเลขโปร! ให้อัพเซลแบบไม่ระบุตัวเลข) | (4) เคสได้รับของแล้ว/เปลี่ยนไซซ์/ตามพัสดุ -> ห้ามอัพเซล ห้ามขายเด็ดขาด!"
             )
