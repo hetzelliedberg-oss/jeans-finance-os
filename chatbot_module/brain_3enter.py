@@ -1218,12 +1218,42 @@ def _resolve_fast_model(settings: Dict[str, str]) -> str:
     return "gemini-2.5-flash" if (not m or m in ("gemini-3.8-flash", "gemini-3-flash-preview")) else m
 
 
+def get_gemini_api_keys(settings: Optional[Dict[str, Any]] = None) -> List[str]:
+    """Collect ALL Gemini API keys from Env & SQLite Settings for automatic multi-account failover rotation.
+    Supports comma/newline/space-separated keys in GEMINI_API_KEY or GEMINI_API_KEYS,
+    plus separate GEMINI_API_KEY_1..GEMINI_API_KEY_20 env vars.
+    """
+    raw_sources: List[str] = []
+    for env_name in ("GEMINI_API_KEYS", "GEMINI_API_KEY"):
+        val = os.getenv(env_name, "")
+        if val:
+            raw_sources.append(val)
+    for i in range(1, 21):
+        val = os.getenv(f"GEMINI_API_KEY_{i}", "")
+        if val:
+            raw_sources.append(val)
+    if settings:
+        for sk in ("GEMINI_API_KEYS", "GEMINI_API_KEY"):
+            val = settings.get(sk, "")
+            if val:
+                raw_sources.append(str(val))
+    keys: List[str] = []
+    seen = set()
+    for blob in raw_sources:
+        for tok in re.split(r"[\s,;]+", blob.strip()):
+            k = tok.strip().strip("\"'")
+            if k and len(k) >= 20 and k not in seen:
+                seen.add(k)
+                keys.append(k)
+    return keys
+
+
 def analyze_customer_image_with_gemini(image_url: str) -> Optional[Dict[str, Any]]:
-    """Use Gemini Vision (when GEMINI_API_KEY is set) to OCR slips, address screenshots, or product photos."""
+    """Use Gemini Vision (with multi-key rotation) to OCR slips, address screenshots, or product photos."""
     settings = get_settings()
-    api_key = os.getenv("GEMINI_API_KEY") or settings.get("GEMINI_API_KEY", "")
+    api_keys = get_gemini_api_keys(settings)
     model_name = _resolve_fast_model(settings)
-    if not api_key or not image_url:
+    if not api_keys or not image_url:
         return None
     try:
         import requests as _req
@@ -1231,7 +1261,6 @@ def analyze_customer_image_with_gemini(image_url: str) -> Optional[Dict[str, Any
         from google.genai import types
 
         img_bytes = _req.get(image_url, timeout=15).content
-        client = genai.Client(api_key=api_key, http_options={"api_version": "v1beta"})
         prompt = (
             "วิเคราะห์รูปภาพที่ลูกค้าส่งมาในแชทร้านยีนส์ ตอบเป็น JSON เท่านั้น: "
             '{"type": "SLIP" | "ADDRESS" | "PRODUCT" | "OTHER", '
@@ -1239,25 +1268,32 @@ def analyze_customer_image_with_gemini(image_url: str) -> Optional[Dict[str, Any
             '"amount": 0}'
         )
         for cand_model in dict.fromkeys([model_name, "gemini-2.5-flash"]):
-            try:
-                resp = client.models.generate_content(
-                    model=cand_model,
-                    contents=[
-                        types.Part.from_bytes(data=img_bytes, mime_type="image/jpeg"),
-                        prompt,
-                    ],
-                    config=types.GenerateContentConfig(response_mime_type="application/json", temperature=0.1),
-                )
-                return json.loads(resp.text)
-            except Exception:
-                continue
+            for api_key in api_keys:
+                try:
+                    client = genai.Client(api_key=api_key, http_options={"api_version": "v1beta"})
+                    resp = client.models.generate_content(
+                        model=cand_model,
+                        contents=[
+                            types.Part.from_bytes(data=img_bytes, mime_type="image/jpeg"),
+                            prompt,
+                        ],
+                        config=types.GenerateContentConfig(temperature=0.1),
+                    )
+                    raw = (resp.text or "").strip()
+                    if not raw.startswith("{"):
+                        m_js = re.search(r"\{.*\}", raw, re.S)
+                        if m_js:
+                            raw = m_js.group(0)
+                    return json.loads(raw)
+                except Exception:
+                    continue
         return None
     except Exception as e:
         print(f"[BrainVision] Error: {e}")
         return None
 
 
-LAST_LLM_STATUS: Dict[str, Any] = {"model": "", "ok": False, "error": "", "at": ""}
+LAST_LLM_STATUS: Dict[str, Any] = {"model": "", "key_slot": "", "ok": False, "error": "", "at": ""}
 
 
 def generate_3enter_reply(
@@ -1274,7 +1310,8 @@ def generate_3enter_reply(
 ) -> List[str]:
     """Generate 3 sequential Messenger bubbles tailored to Ad context, Chat history & Grill constraints."""
     settings = get_settings()
-    api_key = os.getenv("GEMINI_API_KEY") or settings.get("GEMINI_API_KEY", "")
+    api_keys = get_gemini_api_keys(settings)
+    api_key = api_keys[0] if api_keys else ""
     model_name = _resolve_fast_model(settings)
 
     ad_context = " | ".join(
@@ -1331,12 +1368,10 @@ def generate_3enter_reply(
     use_deterministic_only = (
         intent in ("AFTER_SALES_THANKS", "SHIPPING_TRACKING")
     )
-    if not use_deterministic_only:
+    if not use_deterministic_only and api_keys:
         try:
             from google import genai
             from google.genai import types
-
-            client = genai.Client(api_key=api_key, http_options={"api_version": "v1beta"})
 
             chat_lines = []
             for m in messages[-16:]:
@@ -1526,27 +1561,42 @@ def generate_3enter_reply(
 
 ตอบกลับเป็น JSON เท่านั้น: {json_fmt}"""
 
-            _m429 = globals().setdefault("_MODEL_429_UNTIL", {})
+            _m429 = globals().setdefault("_KEY_MODEL_429_UNTIL", {})
+            _rr_start = int(globals().get("_GEMINI_RR_IDX", 0)) % len(api_keys)
+            key_indices = [(_rr_start + i) % len(api_keys) for i in range(len(api_keys))]
             now_ts = time.time()
-            cand_models = [
-                m for m in dict.fromkeys([
-                    "gemini-3.1-flash-lite",
-                    "gemini-2.5-flash",
-                    "gemma-4-26b-a4b-it",
-                    "gemma-4-31b-it",
-                ])
-                if m and now_ts >= _m429.get(m, 0.0)
+            model_order = [
+                "gemini-3.1-flash-lite",
+                "gemini-2.5-flash",
+                "gemma-4-26b-a4b-it",
             ]
-            for cand_model in cand_models:
+            # Build (model, key_idx) pairs: try fastest model across ALL healthy Gmail keys first, then next model!
+            attempts = [
+                (m, k_idx)
+                for m in model_order
+                for k_idx in key_indices
+                if now_ts >= _m429.get((k_idx, m), 0.0)
+            ]
+            for cand_model, k_idx in attempts:
+                cur_key = api_keys[k_idx]
+                key_slot = f"#{k_idx + 1}/{len(api_keys)}"
                 # Universal v1-safe config: NEVER pass response_mime_type or thinking_config (causes 400 on v1!)
                 gen_cfg = types.GenerateContentConfig(temperature=0.55)
                 try:
+                    client = genai.Client(api_key=cur_key, http_options={"api_version": "v1beta"})
                     resp = client.models.generate_content(
                         model=cand_model,
                         contents=prompt,
                         config=gen_cfg,
                     )
-                    LAST_LLM_STATUS.update({"model": cand_model, "ok": True, "error": "", "at": time.strftime("%H:%M:%S")})
+                    globals()["_GEMINI_RR_IDX"] = (k_idx + 1) % len(api_keys)
+                    LAST_LLM_STATUS.update({
+                        "model": cand_model,
+                        "key_slot": key_slot,
+                        "ok": True,
+                        "error": "",
+                        "at": time.strftime("%H:%M:%S"),
+                    })
                     raw_out = (resp.text or "").strip()
                     if not raw_out.startswith("{"):
                         m_js = re.search(r"\{.*\}", raw_out, re.S)
@@ -1607,11 +1657,19 @@ def generate_3enter_reply(
                         return _enforce_1line_human_bubbles(dedup_bubbles, max_len=68, max_bubbles=4 if is_branch_4enter else 3)
                 except Exception as inner_e:
                     err_s = str(inner_e)
-                    LAST_LLM_STATUS.update({"model": cand_model, "ok": False, "error": err_s[:180], "at": time.strftime("%H:%M:%S")})
-                    print(f"[Brain3Enter] {cand_model} error: {inner_e}")
+                    LAST_LLM_STATUS.update({
+                        "model": cand_model,
+                        "key_slot": key_slot,
+                        "ok": False,
+                        "error": err_s[:180],
+                        "at": time.strftime("%H:%M:%S"),
+                    })
+                    print(f"[Brain3Enter] {cand_model} key {key_slot} error: {inner_e}")
                     if "429" in err_s or "RESOURCE_EXHAUSTED" in err_s:
-                        # Per-model cooldown (5m) so other Gemini models keep working seamlessly!
-                        _m429[cand_model] = time.time() + 300
+                        # Per-minute TPM/RPM limit -> short 35s cooldown; Per-day RPD limit -> 15m cooldown so next key takes over instantly!
+                        is_per_min = ("PerMinute" in err_s) or ("input_token_count" in err_s)
+                        cooldown_sec = 35 if is_per_min else 900
+                        _m429[(k_idx, cand_model)] = time.time() + cooldown_sec
                         continue
                     continue
         except Exception as e:

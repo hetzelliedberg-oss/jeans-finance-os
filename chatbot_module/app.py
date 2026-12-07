@@ -43,7 +43,7 @@ from db import (
     upsert_conversation,
     utc_now_iso,
 )
-from ads_monitor import check_and_reset_spend_cap_0800, run_ads_monitor_cycle
+from ads_monitor import run_ads_monitor_cycle
 from grill_engine import ADMIN_BILL_MARKERS, SYSTEM_ORDER_MARKERS, _dominant_ad_branch, detect_branch, grill_conversation, is_auto_ad_greeting_text, parse_iso_dt
 from learner import learn_from_page_chats
 from meta_client import meta_client
@@ -55,13 +55,13 @@ _AD_POST_CACHE: Dict[str, str] = {}
 
 
 def _get_followup_delays() -> List[int]:
-    raw = get_settings().get("followup_delays_min", "15,45,120,240")
+    raw = get_settings().get("followup_delays_min", "5,10,20,30,60,120,180,240")
     out = []
     for part in raw.split(","):
         part = part.strip()
         if part.isdigit():
             out.append(int(part))
-    return (out or [15, 45, 120, 240])[:4]
+    return out or [5, 10, 20, 30, 60, 120, 180, 240]
 
 
 def _compute_next_followup_iso(stage: int) -> Optional[str]:
@@ -83,7 +83,7 @@ async def process_customer_turn(psid: str, trigger_type: str = "INSTANT_REPLY") 
             "",
         )
         settings = get_settings()
-        max_fup = min(int(settings.get("max_auto_followups", "4") or "4"), 4)
+        max_fup = int(settings.get("max_auto_followups", "8") or "8")
         is_followup = trigger_type == "FOLLOWUP"
 
         grill = grill_conversation(
@@ -203,20 +203,7 @@ async def process_customer_turn(psid: str, trigger_type: str = "INSTANT_REPLY") 
                 conv.get("ad_name") or "",
                 dry_run,
             )
-            order_obj = closed.get("order") or {}
-            confirm_bubbles = closed.get("confirm_bubbles") or []
-            # TRUE SOLO ORDER CLOSER: send confirmation card automatically when real phone + address were extracted!
-            sent_confirm = False
-            has_real_contact = bool(order_obj.get("phone") and order_obj.get("address") and len(str(order_obj.get("address"))) >= 10)
-            if confirm_bubbles and has_real_contact:
-                send_res = await meta_client.send_3enter_sequence(psid, confirm_bubbles, dry_run=dry_run)
-                if not dry_run and send_res.get("ok"):
-                    sent_confirm = True
-                    now_c = utc_now_iso()
-                    sids = send_res.get("msg_ids") or []
-                    for idx, b_text in enumerate(confirm_bubbles):
-                        mid = sids[idx] if idx < len(sids) else f"bot_ord_{psid}_{now_c}_{idx}"
-                        save_message(mid, psid, "bot", b_text, now_c)
+            # Customer already sent address/phone/transfer -> stop bot silently in THIS chat only & let human admin step in!
             upsert_conversation(
                 {
                     "psid": psid,
@@ -226,16 +213,15 @@ async def process_customer_turn(psid: str, trigger_type: str = "INSTANT_REPLY") 
                     "next_followup_at": None,
                 }
             )
-            mode_tag = "SOLO_CONFIRMED" if sent_confirm else "Silent handoff to human admin"
             log_grill(
                 psid,
                 conv.get("customer_name", "ลูกค้า"),
                 trigger_type,
                 "HANDOFF_ORDER",
-                f"{grill['reason']} ({mode_tag}) | Order #{order_obj.get('id')} ({order_obj.get('items')} {order_obj.get('amount')}฿)",
-                confirm_bubbles if sent_confirm else [],
+                f"{grill['reason']} (Silent handoff to human admin) | Order #{closed['order']['id']} ({closed['order']['items']} {closed['order']['amount']}฿)",
+                [],
             )
-            return {"decision": "HANDOFF_ORDER", "order": order_obj, "bubbles": confirm_bubbles if sent_confirm else []}
+            return {"decision": "HANDOFF_ORDER", "order": closed["order"], "bubbles": []}
 
         if decision == "HANDOFF_ESCALATE":
             last_cust_msg = next(
@@ -262,20 +248,15 @@ async def process_customer_turn(psid: str, trigger_type: str = "INSTANT_REPLY") 
             log_grill(psid, conv.get("customer_name", "ลูกค้า"), trigger_type, decision, grill["reason"], [])
             return {"decision": decision, "reason": grill["reason"]}
 
-        # Generate 3-Enter bubbles (fetch full Ad post caption/price + exact Ad post photos so reply & photo match 100%)
+        # Generate 3-Enter bubbles (fetch full Ad post caption/price so reply matches exact post)
         stage = int(conv.get("followup_stage") or 0)
         ad_id_val = conv.get("ad_id") or ""
-        _ad_photo_cache = globals().setdefault("_AD_PHOTO_CACHE", {})
         if ad_id_val:
             if ad_id_val not in _AD_POST_CACHE:
                 _AD_POST_CACHE[ad_id_val] = (await asyncio.to_thread(meta_client.get_ad_post_text, ad_id_val)) or ""
             ad_post_text = _AD_POST_CACHE[ad_id_val]
-            if ad_id_val not in _ad_photo_cache:
-                _ad_photo_cache[ad_id_val] = (await asyncio.to_thread(meta_client.get_ad_post_photos, ad_id_val, 2)) or []
-            ad_photo_urls = _ad_photo_cache[ad_id_val]
         else:
             ad_post_text = ""
-            ad_photo_urls = []
         # Deep history lookup when customer asks to use their existing/saved address
         brain_messages = messages
         if (
@@ -305,17 +286,8 @@ async def process_customer_turn(psid: str, trigger_type: str = "INSTANT_REPLY") 
             log_grill(psid, conv.get("customer_name", "ลูกค้า"), trigger_type, "BLOCK", "All follow-up stages exhausted/deduplicated", [])
             return {"decision": "BLOCK", "reason": "Follow-up deduplicated / exhausted"}
 
-        # STRICT ZERO-WRONG-PHOTO POLICY: ONLY verified SIZE_CHART or exact ad_id post photos (0% wrong-SKU risk!)
-        image_urls: List[str] = await asyncio.to_thread(
-            pick_images_for_reply,
-            brain_messages,
-            intent,
-            branch,
-            conv.get("ad_name") or "",
-            is_followup,
-            stage,
-            ad_photo_urls,
-        )
+        # STRICT ZERO-WRONG-PHOTO POLICY: never auto-send unverified product/branch photos
+        image_urls: List[str] = []
         dry_run = get_bool_setting("dry_run_mode", True)
         send_res = await meta_client.send_3enter_sequence(psid, bubbles, dry_run=dry_run, image_urls=image_urls)
 
@@ -333,10 +305,7 @@ async def process_customer_turn(psid: str, trigger_type: str = "INSTANT_REPLY") 
                 msg_pos = len(bubbles) + img_idx
                 img_mid = sent_ids[msg_pos] if len(sent_ids) > msg_pos else f"bot_img_{psid}_{now}_{img_idx}"
                 save_message(img_mid, psid, "bot", "[BOT_SENT_IMAGE]", now)
-            sent_joined = " ".join(bubbles)
-            close_gracefully = bool(grill.get("close_after_send")) or any(
-                k in sent_joined for k in ("เกินไซส์", "ไว้โอกาสหน้า", "รองรับเอวไม่เกิน", "ใหญ่สุดของร้าน")
-            )
+            close_gracefully = bool(grill.get("close_after_send"))
             also_escalate = bool(grill.get("also_escalate"))
             if also_escalate:
                 new_status = "HANDOFF"
@@ -675,7 +644,7 @@ async def poller_loop() -> None:
                         or "กำลังตอบกลับความคิดเห็น" in text
                     )
                     cur_m_dt = parse_iso_dt(created_at)
-                    if ("ตอบกลับโฆษณา" in text or "ได้ตอบกลับโพสต์" in text) and cur_m_dt:
+                    if "ตอบกลับโฆษณา" in text and cur_m_dt:
                         last_ad_click_dt = cur_m_dt
                     within_ad_burst = bool(role == "admin" and last_ad_click_dt and cur_m_dt and 0 <= (cur_m_dt - last_ad_click_dt).total_seconds() <= 10)
                     is_auto_ad_greeting = within_ad_burst or is_auto_ad_greeting_text(text, prev_raw_text)
@@ -817,7 +786,7 @@ async def poller_loop() -> None:
                     if not (existing and existing.get("status") in ("WON", "BLACKLISTED", "CLOSED_GRACEFULLY")):
                         upsert_data["status"] = "ADMIN_REPLIED"
                         upsert_data["next_followup_at"] = None
-                elif last_role == "customer" and (new_customer_msg or recover_unanswered) and (not existing or existing.get("status") not in ("BLACKLISTED", "HANDOFF") or new_customer_msg):
+                elif last_role == "customer" and (new_customer_msg or recover_unanswered) and (not existing or existing.get("status") != "BLACKLISTED"):
                     if admin_billed_active:
                         upsert_data["status"] = "WON"
                         upsert_data["next_followup_at"] = None
@@ -825,8 +794,8 @@ async def poller_loop() -> None:
                         upsert_data["status"] = "OPEN" if (is_recent_msg and is_after_boot) else "SYNCED_OLD"
                         upsert_data["followup_stage"] = 0
                         upsert_data["next_followup_at"] = None
-                elif last_role == "admin" and (not existing or new_human_admin_msg or existing.get("status") in ("OPEN", "ADMIN_REPLIED")):
-                    if not (existing and existing.get("status") in ("WON", "BLACKLISTED", "CLOSED_GRACEFULLY", "HANDOFF", "HANDOFF_ALERTED", "HANDOFF_CRITICAL")):
+                elif last_role == "admin" and (not existing or new_human_admin_msg or existing.get("status") in ("OPEN", "ADMIN_REPLIED", "HANDOFF", "HANDOFF_ALERTED", "HANDOFF_CRITICAL")):
+                    if not (existing and existing.get("status") in ("WON", "BLACKLISTED", "CLOSED_GRACEFULLY")):
                         admin_idle_sec = (now_utc - admin_dt).total_seconds() if admin_dt else 999999
                         if (not admin_billed_active) and admin_idle_sec > 600 and cust_dt and cust_age_sec <= 82800:
                             upsert_data["status"] = "WAITING_REPLY"
@@ -890,7 +859,7 @@ async def poller_loop() -> None:
             await asyncio.sleep(1)
         except Exception as e:
             print(f"[PollerLoop] Error: {e}")
-            await asyncio.sleep(5)
+            await asyncio.sleep(30)
 
 
 BKK_TZ = timezone(timedelta(hours=7))
@@ -1085,13 +1054,10 @@ async def keepalive_loop() -> None:
 
 
 async def ads_monitor_loop() -> None:
-    """24/7 Meta Ads Spend Watchdog: checks today's spend every 5 min, resets spend cap at 08:00, and pauses underperforming Ad Sets."""
+    """24/7 Meta Ads Spend Watchdog: checks today's spend every 5 min and pauses underperforming Ad Sets."""
     await asyncio.sleep(30)
     while True:
         try:
-            rst = await asyncio.to_thread(check_and_reset_spend_cap_0800)
-            if rst and not rst.get("skipped"):
-                print(f"[AdsMonitor] 08:00 Spend Cap Reset: {rst}")
             dry_run = get_bool_setting("dry_run_mode", False) or (not get_bool_setting("ads_auto_cut_enabled", False))
             res = await asyncio.to_thread(run_ads_monitor_cycle, dry_run)
             if res.get("paused_count"):
@@ -1134,8 +1100,15 @@ async def index():
 
 @app.get("/api/health")
 async def health():
-    from brain_3enter import LAST_LLM_STATUS
-    return {"status": "ok", "time": utc_now_iso(), "page_id": meta_client.page_id, "llm_status": LAST_LLM_STATUS}
+    from brain_3enter import LAST_LLM_STATUS, get_gemini_api_keys
+    keys_loaded = get_gemini_api_keys(get_settings())
+    return {
+        "status": "ok",
+        "time": utc_now_iso(),
+        "page_id": meta_client.page_id,
+        "gemini_key_count": len(keys_loaded),
+        "llm_status": LAST_LLM_STATUS,
+    }
 
 
 # ---------------- META MESSENGER WEBHOOK ---------------- #
