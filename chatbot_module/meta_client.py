@@ -197,41 +197,6 @@ class MetaClient:
                 parts.append(msg.strip())
         return " | ".join(parts)[:600]
 
-    def get_ad_post_photos(self, ad_id: str, max_photos: int = 2) -> List[str]:
-        """Return verified high-res image URLs directly from the exact Facebook Post of ad_id (0% wrong-SKU risk)."""
-        ad = self.fetch_ad_by_id(ad_id)
-        if not ad:
-            return []
-        cr = ad.get("creative") or {}
-        sid = (cr.get("effective_object_story_id") or "").strip()
-        tok = self.get_page_token() or self.get_user_token()
-        urls: List[str] = []
-        if sid and tok:
-            try:
-                r = requests.get(
-                    f"{GRAPH_BASE}/{sid}",
-                    params={
-                        "fields": "attachments{media{image{src}},subattachments{media{image{src}}}}",
-                        "access_token": tok,
-                    },
-                    timeout=12,
-                )
-                if r.status_code == 200:
-                    for att in (r.json().get("attachments") or {}).get("data", []):
-                        subs = (att.get("subattachments") or {}).get("data", [])
-                        if subs:
-                            for s in subs:
-                                u = ((s.get("media") or {}).get("image") or {}).get("src")
-                                if u and u not in urls:
-                                    urls.append(u)
-                        else:
-                            u = ((att.get("media") or {}).get("image") or {}).get("src")
-                            if u and u not in urls:
-                                urls.append(u)
-            except Exception as e:
-                print(f"[MetaClient] get_ad_post_photos exception: {e}")
-        return urls[:max_photos]
-
     def fetch_post_message(self, post_or_reel_id: str) -> str:
         """Fetch caption/message from a Page Post, Photo, or Reel ID via Meta Graph API (cached)."""
         obj_id = (post_or_reel_id or "").strip()
@@ -364,7 +329,7 @@ class MetaClient:
         psid: str,
         bubbles: List[str],
         dry_run: bool = True,
-        delay_sec: float = 0.25,
+        delay_sec: float = 0.5,
         image_url: Optional[str] = None,
         image_urls: Optional[List[str]] = None,
     ) -> Dict[str, Any]:
@@ -393,10 +358,9 @@ class MetaClient:
         msg_ids = []
         errors = []
         for idx, text in enumerate(clean_bubbles):
-            if idx == 0:
-                self._send_typing(psid, token)
+            # ZERO-DELAY Enter 1 (beat human admin by 1.5s+ — no blocking _send_typing HTTP call!)
             if idx > 0:
-                await asyncio.sleep(delay_sec)
+                await asyncio.sleep(min(delay_sec, 0.25))
             ok, info = await asyncio.to_thread(self.send_single_text, psid, text)
             if ok:
                 msg_ids.append(info)
