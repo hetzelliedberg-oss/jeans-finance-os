@@ -1530,38 +1530,20 @@ def generate_3enter_reply(
             now_ts = time.time()
             cand_models = [
                 m for m in dict.fromkeys([
+                    "gemini-2.5-flash",
+                    model_name,
                     "gemini-3.1-flash-lite",
                     "gemini-flash-lite-latest",
-                    "gemini-3.6-flash",
-                    "gemini-3.5-flash",
                     "gemini-3-flash-preview",
                     "gemini-flash-latest",
-                    model_name,
-                    "gemini-2.5-flash",
                     "gemma-4-26b-a4b-it",
                     "gemma-4-31b-it",
                 ])
-                if m and now_ts >= _m429.get(m, 0.0)
+                if m and m != "gemini-3.8-flash" and now_ts >= _m429.get(m, 0.0)
             ]
             for cand_model in cand_models:
-                is_gemma = cand_model.startswith("gemma")
-                use_thinking_zero = cand_model in ("gemini-2.5-flash", "gemini-3.1-flash-lite")
-                try:
-                    if is_gemma:
-                        gen_cfg = types.GenerateContentConfig(temperature=0.55)
-                    elif use_thinking_zero:
-                        gen_cfg = types.GenerateContentConfig(
-                            response_mime_type="application/json",
-                            temperature=0.65,
-                            thinking_config=types.ThinkingConfig(thinking_budget=0),
-                        )
-                    else:
-                        gen_cfg = types.GenerateContentConfig(
-                            response_mime_type="application/json",
-                            temperature=0.65,
-                        )
-                except Exception:
-                    gen_cfg = types.GenerateContentConfig(temperature=0.65)
+                # Universal v1-safe config: NEVER pass response_mime_type or thinking_config (causes 400 on v1!)
+                gen_cfg = types.GenerateContentConfig(temperature=0.55)
                 try:
                     resp = client.models.generate_content(
                         model=cand_model,
@@ -1570,7 +1552,7 @@ def generate_3enter_reply(
                     )
                     LAST_LLM_STATUS.update({"model": cand_model, "ok": True, "error": "", "at": time.strftime("%H:%M:%S")})
                     raw_out = (resp.text or "").strip()
-                    if is_gemma and not raw_out.startswith("{"):
+                    if not raw_out.startswith("{"):
                         m_js = re.search(r"\{.*\}", raw_out, re.S)
                         if m_js:
                             raw_out = m_js.group(0)
