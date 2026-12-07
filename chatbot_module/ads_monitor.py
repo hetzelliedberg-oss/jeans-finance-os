@@ -46,16 +46,16 @@ def _extract_roas(ins: Dict[str, Any], spend: float) -> float:
 
 
 def check_and_reset_spend_cap_0800() -> Dict[str, Any]:
-    """Scheduled 07:30 BKK one-shot (2026-12-07):
-    1) Reset Ad Account spent counter (0.1 -> 0)
-    2) Raise spend_cap to 10,000 THB
+    """Scheduled DAILY 07:30 BKK one-shot (runs every morning on Cloud gma9 even when Local PC is off):
+    1) Reset Ad Account spent counter to 0
+    2) Ensure spend_cap is 10,000 THB
     3) Pause & re-open all truly ACTIVE campaigns (campaigns with ACTIVE adsets) to kick-start Meta delivery immediately
-    4) Verify and report to Telegram (runs 100% on Cloud gma9 even when Local PC is off)."""
+    4) Verify and report to Telegram."""
     bkk_now = datetime.now(timezone(timedelta(hours=7)))
     today_str = bkk_now.strftime("%Y-%m-%d")
-    # Trigger window: 07:30 - 08:15 BKK on 2026-12-07
+    # Trigger window: 07:30 - 08:15 BKK EVERY DAY
     in_window = (bkk_now.hour == 7 and bkk_now.minute >= 30) or (bkk_now.hour == 8 and bkk_now.minute <= 15)
-    if today_str != "2026-12-07" or not in_window:
+    if not in_window:
         return {"ok": True, "skipped": "outside_0730_window"}
 
     settings = get_settings()
