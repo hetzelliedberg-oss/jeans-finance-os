@@ -1472,8 +1472,22 @@ def generate_3enter_reply(
             if already_covered.get("asked_address"):
                 no_repeat_rules.append("- ห้ามทวงชื่อ-ที่อยู่-เบอร์โทร หรือเร่งให้สั่งเด็ดขาด!")
             no_repeat_rules.append("- กางเกงมีสีเดียวตรงตามแบบในรูป ห้ามถามลูกค้าว่าชอบสีเข้มหรือสีฟอกสว่างเด็ดขาด")
-            if already_covered.get("asked_size"):
-                no_repeat_rules.append("- ถามไซส์/เอวไปแล้ว ห้ามถามเอวซ้ำ และห้ามถามคำถามจุกจิกที่ไม่จำเป็น ให้ช่วยเช็กสต็อก/สรุปปิดการขาย หรือนัดวันเข้าสาขาแทน")
+            recent_page_6 = " ".join(
+                (m.get("text") or "")
+                for m in (messages or [])[-8:]
+                if m.get("sender_role") in ("admin", "bot")
+            )
+            asked_waist_recently = bool(already_covered.get("asked_size")) or bool(
+                re.search(r"(เอวเท่า|เอวกี่นิ้ว|เอวกับสะโพก|ตารางไซส์|แจ้งเอว)", recent_page_6)
+            )
+            if asked_waist_recently:
+                no_repeat_rules.append(
+                    "- แอดมิน/บอทเพิ่งถามเอวหรือส่งตารางไซส์ไปแล้วใน 6 ข้อความล่าสุด! ห้ามถามซ้ำแบบเดิม ('พี่เอวเท่าไหร่คะ') เด็ดขาด ให้เปลี่ยนมุมเป็นปลดล็อกความกลัว+เร่งปิดแทน เช่น 'แกะเช็กก่อนจ่ายได้ ใส่ไม่พอดีเปลี่ยนไซซ์ฟรี พิมพ์ไซซ์ที่ใส่ประจำไว้ได้เลย เดี๋ยวหนูล็อกของรอบวันนี้ให้'"
+                )
+            if "[IMAGE:" in (latest_cust_line or "") or "ส่งรูปภาพ" in (latest_cust_line or ""):
+                no_repeat_rules.append(
+                    "- ลูกค้าเพิ่งส่งรูปภาพเข้ามา! ถ้าไม่ใช่สลิป/เลขพัสดุ ให้ตอบรับทันทีว่ารุ่นในรูปมีของพร้อมส่ง ทรงสวยเก็บพุงผ้ายืดนิ่ม แล้วถามไซซ์/โอนหรือปลายทางเพื่อปิดรอบวันนี้ทันที (ห้ามเงียบ!)"
+                )
             recent_sent = already_covered.get("recent_bot_texts") or []
             if recent_sent:
                 no_repeat_rules.append("- ห้ามใช้ประโยคซ้ำกับที่เพิ่งส่งไป: " + " | ".join(t[:60] for t in recent_sent[-3:]))
