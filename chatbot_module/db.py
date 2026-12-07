@@ -197,13 +197,13 @@ def init_db() -> None:
             """
         )
 
-        env_model = os.getenv("GEMINI_MODEL", "gemini-2.5-flash").strip()
+        env_model = os.getenv("GEMINI_MODEL", "gemini-3.1-flash-lite").strip()
         if env_model in ("gemini-3.8-flash", "gemini-3-flash-preview"):
-            env_model = "gemini-2.5-flash"
+            env_model = "gemini-3.1-flash-lite"
         defaults = {
             "auto_pilot_enabled": os.getenv("AUTO_PILOT_ENABLED", "false").lower(),
             "dry_run_mode": os.getenv("DRY_RUN_MODE", "true").lower(),
-            "poll_interval_sec": "2",
+            "poll_interval_sec": "1",
             "followup_delays_min": os.getenv("FOLLOWUP_DELAYS_MIN", "15,45,120,240,420,660,960,1320"),
             "max_auto_followups": os.getenv("MAX_AUTO_FOLLOWUPS", "8"),
             "gemini_model": env_model,

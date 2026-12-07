@@ -1530,16 +1530,12 @@ def generate_3enter_reply(
             now_ts = time.time()
             cand_models = [
                 m for m in dict.fromkeys([
-                    "gemini-2.5-flash",
-                    model_name,
                     "gemini-3.1-flash-lite",
-                    "gemini-flash-lite-latest",
-                    "gemini-3-flash-preview",
-                    "gemini-flash-latest",
+                    "gemini-2.5-flash",
                     "gemma-4-26b-a4b-it",
                     "gemma-4-31b-it",
                 ])
-                if m and m != "gemini-3.8-flash" and now_ts >= _m429.get(m, 0.0)
+                if m and now_ts >= _m429.get(m, 0.0)
             ]
             for cand_model in cand_models:
                 # Universal v1-safe config: NEVER pass response_mime_type or thinking_config (causes 400 on v1!)
