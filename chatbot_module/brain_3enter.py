@@ -1364,9 +1364,15 @@ def generate_3enter_reply(
             return []
 
     facts_check = _extract_body_facts(last_c_raw, last_cust_only=last_c_raw)
-    # Use smart Gemini brain for ALL live replies AND ALL 8 follow-up steps (only explicit safe deterministic cases skip LLM)
+    # Use smart Gemini brain for ALL live replies, ALL 8 follow-ups, AND Happy After-Sales Repeat Upsell!
+    # Only SHIPPING_TRACKING skips LLM deterministically (never upsell on tracking/support!).
+    is_happy_after_sales = (
+        intent == "AFTER_SALES_THANKS"
+        and not any(k in last_c_raw for k in ("เปลี่ยน", "คับ", "หลวม", "ตำหนิ", "ผิด", "คืน", "ขาด", "เคลม", "ตามของ", "เลขพัสดุ", "ยังไม่ถึง", "ช้า"))
+    )
     use_deterministic_only = (
-        intent in ("AFTER_SALES_THANKS", "SHIPPING_TRACKING")
+        intent == "SHIPPING_TRACKING"
+        or (intent == "AFTER_SALES_THANKS" and not is_happy_after_sales)
     )
     if not use_deterministic_only and api_keys:
         try:
@@ -1493,6 +1499,10 @@ def generate_3enter_reply(
             if asked_waist_recently:
                 no_repeat_rules.append(
                     "- แอดมิน/บอทเพิ่งถามเอวหรือส่งตารางไซส์ไปแล้วใน 6 ข้อความล่าสุด! ห้ามถามซ้ำแบบเดิม ('พี่เอวเท่าไหร่คะ') เด็ดขาด ให้เปลี่ยนมุมเป็นปลดล็อกความกลัว+เร่งปิดแทน เช่น 'แกะเช็กก่อนจ่ายได้ ใส่ไม่พอดีเปลี่ยนไซซ์ฟรี พิมพ์ไซซ์ที่ใส่ประจำไว้ได้เลย เดี๋ยวหนูล็อกของรอบวันนี้ให้'"
+                )
+            if is_happy_after_sales:
+                no_repeat_rules.append(
+                    "- กฎ VIP Happy After-Sales Repeat Upsell (V8): ลูกค้าเพิ่งแจ้งว่าได้รับของแล้ว/สวยมาก/ใส่พอดี/ถูกใจ (ไม่มีปัญหาเปลี่ยนไซส์/เคลม) -> ห้ามตอบแค่ขอบคุณแล้วจบ! Enter 1: ขอบคุณอย่างอบอุ่นดีใจที่พี่ใส่สวยถูกใจ | Enter 2: ชวนจัดเพิ่มอีก 1-2 ตัวไว้สลับใส่ หรือดูรุ่นใหม่เข้าสวยๆ (ใช้ไซส์เดิมของพี่ได้เลย!) | Enter 3: ปิดแบบ VIP ส่งฟรี EMS เหมือนเดิม รับโอนหรือปลายทางแจ้งหนูได้เลย (ห้ามพ่นราคาผิดโพส!)"
                 )
             if "[IMAGE:" in (latest_cust_line or "") or "ส่งรูปภาพ" in (latest_cust_line or ""):
                 no_repeat_rules.append(
