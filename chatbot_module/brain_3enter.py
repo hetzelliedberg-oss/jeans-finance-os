@@ -1613,6 +1613,7 @@ def generate_3enter_reply(
             now_ts = time.time()
             model_order = [
                 "gemini-3.1-flash-lite",
+                "gemini-3.5-flash-lite",
                 "gemini-2.5-flash",
                 "gemma-4-26b-a4b-it",
             ]
@@ -1623,14 +1624,14 @@ def generate_3enter_reply(
                 for k_idx in key_indices
                 if now_ts >= _m429.get((k_idx, m), 0.0)
             ]
+            last_real_err = ""
             for cand_model, k_idx in attempts:
                 cur_key = api_keys[k_idx]
                 key_slot = f"#{k_idx + 1}/{len(api_keys)}"
-                # Universal v1-safe config: NEVER pass response_mime_type or thinking_config (causes 400 on v1!)
+                # Universal v1-safe config: NEVER pass response_mime_type, thinking_config, or unsupported timeout kwarg!
                 gen_cfg = types.GenerateContentConfig(temperature=0.55)
                 try:
-                    # 6-second hard timeout so an overloaded model NEVER hangs 30-45s!
-                    client = genai.Client(api_key=cur_key, http_options={"api_version": "v1beta", "timeout": 6000})
+                    client = genai.Client(api_key=cur_key, http_options={"api_version": "v1beta"})
                     resp = client.models.generate_content(
                         model=cand_model,
                         contents=prompt,
@@ -1704,6 +1705,7 @@ def generate_3enter_reply(
                         return _enforce_1line_human_bubbles(dedup_bubbles, max_len=68, max_bubbles=4 if is_branch_4enter else 3)
                 except Exception as inner_e:
                     err_s = str(inner_e)
+                    last_real_err = f"{cand_model} {key_slot}: {err_s[:140]}"
                     LAST_LLM_STATUS.update({
                         "model": cand_model,
                         "key_slot": key_slot,
@@ -1731,8 +1733,8 @@ def generate_3enter_reply(
     # HARD KILL SWITCH: NEVER dump dumb fallback templates when GEMINI_API_KEY is missing or all Gemini models failed!
     # Only allow deterministic template for explicit safe cases (AFTER_SALES_THANKS / waist>=43 / waist<=24 / SHIPPING_TRACKING).
     if not use_deterministic_only:
-        reason_tag = "MISSING_GEMINI_API_KEY" if not api_key else "ALL_GEMINI_MODELS_FAILED"
-        LAST_LLM_STATUS.update({"model": "SILENT_GUARD", "ok": False, "error": reason_tag, "at": time.strftime("%H:%M:%S")})
+        reason_tag = "MISSING_GEMINI_API_KEY" if not api_key else f"ALL_GEMINI_MODELS_FAILED ({locals().get('last_real_err', '')})"
+        LAST_LLM_STATUS.update({"model": "SILENT_GUARD", "ok": False, "error": reason_tag[:220], "at": time.strftime("%H:%M:%S")})
         print(f"[Brain3Enter] HARD KILL SWITCH ({reason_tag}) -> Stay 100% silent instead of sending dumb fallback template!")
         return []
 
