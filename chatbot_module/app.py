@@ -282,9 +282,23 @@ async def process_customer_turn(psid: str, trigger_type: str = "INSTANT_REPLY") 
             ad_post_text,
         )
         if not bubbles:
+            from brain_3enter import LAST_LLM_STATUS as _llm_st
+            llm_failed = not bool(_llm_st.get("ok", True))
+            if llm_failed:
+                # Temporary API/503 error -> NEVER kill the chat! Retry automatically in 2 minutes!
+                retry_iso = (datetime.now(timezone.utc) + timedelta(minutes=2)).isoformat()
+                upsert_conversation({"psid": psid, "branch": branch, "status": "WAITING_REPLY", "next_followup_at": retry_iso})
+                log_grill(psid, conv.get("customer_name", "ลูกค้า"), trigger_type, "RETRY_2M", "LLM transient error -> retry in 2m", [])
+                return {"decision": "RETRY", "reason": "LLM transient error -> retry in 2m"}
+            if is_followup and stage + 1 < int(get_settings().get("max_auto_followups") or 8):
+                # Advance to next follow-up angle instead of permanently killing the chat!
+                nxt_iso = _compute_next_followup_iso(stage + 1)
+                upsert_conversation({"psid": psid, "branch": branch, "status": "WAITING_REPLY", "followup_stage": stage + 1, "next_followup_at": nxt_iso})
+                log_grill(psid, conv.get("customer_name", "ลูกค้า"), trigger_type, "ADVANCE_STAGE", f"Advance to stage {stage + 2}", [])
+                return {"decision": "ADVANCE_STAGE", "reason": "Advance follow-up stage"}
             upsert_conversation({"psid": psid, "branch": branch, "status": "CLOSED_GRACEFULLY", "next_followup_at": None})
-            log_grill(psid, conv.get("customer_name", "ลูกค้า"), trigger_type, "BLOCK", "All follow-up stages exhausted/deduplicated", [])
-            return {"decision": "BLOCK", "reason": "Follow-up deduplicated / exhausted"}
+            log_grill(psid, conv.get("customer_name", "ลูกค้า"), trigger_type, "BLOCK", "All follow-up stages exhausted/closed", [])
+            return {"decision": "BLOCK", "reason": "Follow-up exhausted / closed"}
 
         # STRICT ZERO-WRONG-PHOTO POLICY: never auto-send unverified product/branch photos
         image_urls: List[str] = []
@@ -583,12 +597,12 @@ async def poller_loop() -> None:
                         and (ex_now - ex_cust_dt).total_seconds() <= 1800
                     ):
                         pass
-                    # 2) If admin was last speaker > 10m ago and customer is silent inside 23h window -> arm 8-Step Follow-up!
-                    elif ex_st == "ADMIN_REPLIED" and ex_adm_dt and ex_cust_dt and (ex_now - ex_adm_dt).total_seconds() > 600 and (ex_now - ex_cust_dt).total_seconds() <= 82800:
+                    # 2) If admin was last speaker >= 5m ago and customer is silent inside 23h window -> fire 8-Step Follow-up IMMEDIATELY!
+                    elif ex_st == "ADMIN_REPLIED" and ex_adm_dt and ex_cust_dt and (ex_now - ex_adm_dt).total_seconds() >= 300 and (ex_now - ex_cust_dt).total_seconds() <= 82800:
                         upsert_conversation({
                             "psid": psid,
                             "status": "WAITING_REPLY",
-                            "next_followup_at": existing.get("next_followup_at") or _compute_next_followup_iso(int(existing.get("followup_stage") or 0)),
+                            "next_followup_at": existing.get("next_followup_at") or utc_now_iso(),
                         })
                         continue
                     elif ex_st != "OPEN":
@@ -765,7 +779,7 @@ async def poller_loop() -> None:
                 is_after_boot = bool(cust_dt and (cust_dt >= (BOT_STARTED_AT - timedelta(seconds=120)) or cust_age_sec <= 14400))
                 admin_dt = parse_iso_dt(last_human_admin_at)
                 admin_within_23h = bool(admin_dt and (now_utc - admin_dt).total_seconds() <= 82800)
-                admin_active_recent = bool(admin_dt and (now_utc - admin_dt).total_seconds() <= 600)
+                admin_active_recent = bool(admin_dt and (now_utc - admin_dt).total_seconds() <= 300)
                 # INSTANT REPLY (0s delay — faster than human admin!): answer EVERY new customer message immediately via AI + Self-Gatekeeper!
                 bot_needs_reply = bool(
                     last_role == "customer"
@@ -786,7 +800,7 @@ async def poller_loop() -> None:
                     if not (existing and existing.get("status") in ("WON", "BLACKLISTED", "CLOSED_GRACEFULLY")):
                         upsert_data["status"] = "ADMIN_REPLIED"
                         upsert_data["next_followup_at"] = None
-                elif last_role == "customer" and (new_customer_msg or recover_unanswered) and (not existing or existing.get("status") not in ("BLACKLISTED", "HANDOFF") or new_customer_msg):
+                elif last_role == "customer" and (new_customer_msg or recover_unanswered) and (not existing or existing.get("status") != "BLACKLISTED"):
                     if admin_billed_active:
                         upsert_data["status"] = "WON"
                         upsert_data["next_followup_at"] = None
@@ -794,12 +808,12 @@ async def poller_loop() -> None:
                         upsert_data["status"] = "OPEN" if (is_recent_msg and is_after_boot) else "SYNCED_OLD"
                         upsert_data["followup_stage"] = 0
                         upsert_data["next_followup_at"] = None
-                elif last_role == "admin" and (not existing or new_human_admin_msg or existing.get("status") in ("OPEN", "ADMIN_REPLIED")):
-                    if not (existing and existing.get("status") in ("WON", "BLACKLISTED", "CLOSED_GRACEFULLY", "HANDOFF", "HANDOFF_ALERTED", "HANDOFF_CRITICAL")):
+                elif last_role == "admin" and (not existing or new_human_admin_msg or existing.get("status") in ("OPEN", "ADMIN_REPLIED", "HANDOFF", "HANDOFF_ALERTED", "HANDOFF_CRITICAL")):
+                    if not (existing and existing.get("status") in ("WON", "BLACKLISTED", "CLOSED_GRACEFULLY")):
                         admin_idle_sec = (now_utc - admin_dt).total_seconds() if admin_dt else 999999
-                        if (not admin_billed_active) and admin_idle_sec > 600 and cust_dt and cust_age_sec <= 82800:
+                        if (not admin_billed_active) and admin_idle_sec >= 300 and cust_dt and cust_age_sec <= 82800:
                             upsert_data["status"] = "WAITING_REPLY"
-                            upsert_data["next_followup_at"] = (existing or {}).get("next_followup_at") or _compute_next_followup_iso(int((existing or {}).get("followup_stage") or 0))
+                            upsert_data["next_followup_at"] = (existing or {}).get("next_followup_at") or utc_now_iso()
                         else:
                             upsert_data["status"] = "ADMIN_REPLIED"
                             upsert_data["next_followup_at"] = None
@@ -980,10 +994,10 @@ async def followup_loop() -> None:
                                 new_st = "HANDOFF_CRITICAL" if wait_min >= 7 else "HANDOFF_ALERTED"
                                 if sr["status"] != new_st:
                                     upsert_conversation({"psid": sr["psid"], "status": new_st})
-            await asyncio.sleep(60)
+            await asyncio.sleep(20)
         except Exception as e:
             print(f"[FollowupLoop] Error: {e}")
-            await asyncio.sleep(60)
+            await asyncio.sleep(20)
 
 
 async def learner_loop() -> None:

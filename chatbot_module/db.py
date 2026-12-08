@@ -204,7 +204,7 @@ def init_db() -> None:
             "auto_pilot_enabled": os.getenv("AUTO_PILOT_ENABLED", "false").lower(),
             "dry_run_mode": os.getenv("DRY_RUN_MODE", "true").lower(),
             "poll_interval_sec": "1",
-            "followup_delays_min": os.getenv("FOLLOWUP_DELAYS_MIN", "15,45,120,240,420,660,960,1320"),
+            "followup_delays_min": os.getenv("FOLLOWUP_DELAYS_MIN", "5,15,30,60,120,240,480,720"),
             "max_auto_followups": os.getenv("MAX_AUTO_FOLLOWUPS", "8"),
             "gemini_model": env_model,
             "last_learn_at": "",
