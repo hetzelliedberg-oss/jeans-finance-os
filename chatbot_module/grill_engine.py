@@ -444,16 +444,16 @@ def grill_conversation(
     intent = detect_intent(last_cust_text, is_followup=is_followup)
     covered = analyze_already_covered(active_msgs)
 
-    # 0. Hard Anti-Spam Cooldown for FOLLOWUP: NEVER double/triple-text if Page ALREADY sent a message within 2 hours!
+    # 0. Anti-Spam Cooldown for FOLLOWUP: allow aggressive 5m/10m follow-ups (only block < 4 min duplicate bursts!)
     if is_followup and messages:
         last_page_dt_fup = next(
             (parse_iso_dt(m.get("created_at")) for m in reversed(messages) if m.get("sender_role") in ("bot", "admin") and parse_iso_dt(m.get("created_at"))),
             None,
         )
-        if last_page_dt_fup and (datetime.now(timezone.utc) - last_page_dt_fup).total_seconds() < 900:
+        if last_page_dt_fup and (datetime.now(timezone.utc) - last_page_dt_fup).total_seconds() < 240:
             return {
                 "decision": "BLOCK",
-                "reason": "Anti-spam cooldown: Page already sent a message within 15m -> wait for 8-step schedule",
+                "reason": "Anti-spam cooldown: Page already sent a message within 4m -> wait for 5m schedule",
                 "branch": branch,
                 "intent": intent,
                 "already_covered": covered,
@@ -489,7 +489,7 @@ def grill_conversation(
         r"ผิดไซส์", r"ผิดสี", r"ผิดรุ่น", r"ส่งผิด", r"ไม่ตรงปก", r"สีไม่เหมือน",
         r"คับไป", r"หลวมไป", r"แน่นไป", r"แจ้งปัญหา", r"ฟีดแบค", r"ติชม",
         r"เลขพัสดุ", r"ขอเลข", r"เช็คพัสดุ", r"เช็กพัสดุ", r"เลขแทรค", r"ส่งหรือยัง", r"ส่งของยัง", r"ถึงไหนแล้ว",
-        r"รอบแขน", r"อกกี่นิ้ว", r"ส่งต่างประเทศ", r"ต่างประเทศ",
+        r"ต้นขา", r"รอบขา", r"หน้าผ้า", r"รอบแขน", r"อกกี่นิ้ว", r"ส่งต่างประเทศ", r"ต่างประเทศ",
     )
     for pat in tuple(COMPLAINT_PATTERNS) + extra_exchange_pats:
         if re.search(pat, last_cust_text, re.IGNORECASE) or re.search(pat, unhandled_joined, re.IGNORECASE):
@@ -539,7 +539,7 @@ def grill_conversation(
     if not is_followup:
         stock_or_compare_pats = (
             r"ผ้าเหมือนกัน", r"เหมือนกันมั๊ย", r"เหมือนกันไหม", r"ต่างกันยังไง", r"ต่างกันไหม", r"2\s*ตัวนี้",
-            r"หมดมี", r"หมดแล้วหรอ", r"เหลือไหม", r"มี\s*(?:ไซส์\s*)?(?:s|m|l|xl|2xl|3xl|4xl)\s*(?:ไหม|มั๊ย|มั้ย|เปล่า|ป่าว)",
+            r"หมดมี", r"หมดแล้วหรอ",
         )
         for pat in stock_or_compare_pats:
             if re.search(pat, last_cust_text, re.IGNORECASE):
@@ -657,10 +657,9 @@ def grill_conversation(
             "intent": intent,
             "already_covered": covered,
         }
-    is_dot_interest = bool(re.fullmatch(r"[\.\,]+", (last_cust_text or "").strip())) and conv_meta.get("status") not in ("WON", "CLOSED_GRACEFULLY")
     cleaned_ack = re.sub(r"[\s\.!?,]+", "", last_cust_text.lower())
     ack_remainder = re.sub(r"(ขอบพระคุณ|ขอบคุณ|รับทราบ|โอเคร|โอเค|ได้เลย|ได้จ้า|okay|ok|สาธุ|เยี่ยม|มาก|จ้า|จ้ะ|ค่ะ|คะ|ค่า|ครับ|นะ|น้า|ดี|👍|🙏|❤️)", "", cleaned_ack)
-    if (not is_dot_interest) and (not last_cust_text or cleaned_ack in CLOSING_ACK_EXACT or (len(cleaned_ack) <= 30 and not ack_remainder)):
+    if not last_cust_text or cleaned_ack in CLOSING_ACK_EXACT or (len(cleaned_ack) <= 30 and not ack_remainder):
         return {
             "decision": "BLOCK",
             "end_conversation": True,
@@ -697,7 +696,6 @@ def grill_conversation(
     if (
         re.search(r"(?:ส่งตัวที่ได้รับ|ส่งตัวเดิม|ส่งคืน|ส่งกลับ|ยังไม่ได้รับ|ยังไม่ได้ส่ง|ส่งใช่มั[๊้]?ย|เบอร์โทรถูกต้อง|ยังไม่รับเพิ่ม|ส่งของมาไม่มี|ส่งมาไม่มี|ไม่มีเสื้อ|ขาดเสื้อ|ขาดกางเกง|ลืมส่ง|ส่งไม่ครบ|ได้ของไม่ครบ|เห็นของแล้ว|ตื่นเต้นมาก|ติดตามพัสดุ|กำลังนำส่ง|ส่ง.{0,12}ไปเปลี่ยน|ขอเปลี่ยน|เลขบัญชี|โอนคืน|คืนเงิน|ยืนยันสินค้า|กรุงไทย\s*\d{6,})", last_cust_text, re.IGNORECASE)
         or re.search(r"(?:ส่งเปลี่ยน|ส่ง.{0,12}ไปเปลี่ยน|ส่งผิด|ได้ไม่ครบ|ส่งไม่ครบ|ส่งของมาไม่มี|ไม่มีเสื้อ|ลืมส่ง|ตำหนิ|ขออภัย(?:ค่ะ|ค่า|คะ)\s*(?:พี่\s*)?AI\s*(?:ช่วย)?ตอบ|AI แทรก|ขอโทษ.*ข้อความอัตโนมัติ|ยังไม่ได้รับของหรอ|รับเรื่องแก้ไข|แก้ไขออเดอร์|ติดตามพัสดุ|กำลังนำส่ง|WB\d+TH|แจ้งเลขบัญชี|โอนคืน|คืนเงิน)", recent_thread_text, re.IGNORECASE)
-        or (is_followup and any((m.get("text") or "").startswith("[IMAGE:") for m in active_msgs[-6:] if m.get("sender_role") == "customer"))
     ):
         return {
             "decision": "HANDOFF_ESCALATE",
