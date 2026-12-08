@@ -786,7 +786,7 @@ async def poller_loop() -> None:
                     if not (existing and existing.get("status") in ("WON", "BLACKLISTED", "CLOSED_GRACEFULLY")):
                         upsert_data["status"] = "ADMIN_REPLIED"
                         upsert_data["next_followup_at"] = None
-                elif last_role == "customer" and (new_customer_msg or recover_unanswered) and (not existing or existing.get("status") != "BLACKLISTED"):
+                elif last_role == "customer" and (new_customer_msg or recover_unanswered) and (not existing or existing.get("status") not in ("BLACKLISTED", "HANDOFF") or new_customer_msg):
                     if admin_billed_active:
                         upsert_data["status"] = "WON"
                         upsert_data["next_followup_at"] = None
@@ -794,8 +794,8 @@ async def poller_loop() -> None:
                         upsert_data["status"] = "OPEN" if (is_recent_msg and is_after_boot) else "SYNCED_OLD"
                         upsert_data["followup_stage"] = 0
                         upsert_data["next_followup_at"] = None
-                elif last_role == "admin" and (not existing or new_human_admin_msg or existing.get("status") in ("OPEN", "ADMIN_REPLIED", "HANDOFF", "HANDOFF_ALERTED", "HANDOFF_CRITICAL")):
-                    if not (existing and existing.get("status") in ("WON", "BLACKLISTED", "CLOSED_GRACEFULLY")):
+                elif last_role == "admin" and (not existing or new_human_admin_msg or existing.get("status") in ("OPEN", "ADMIN_REPLIED")):
+                    if not (existing and existing.get("status") in ("WON", "BLACKLISTED", "CLOSED_GRACEFULLY", "HANDOFF", "HANDOFF_ALERTED", "HANDOFF_CRITICAL")):
                         admin_idle_sec = (now_utc - admin_dt).total_seconds() if admin_dt else 999999
                         if (not admin_billed_active) and admin_idle_sec > 600 and cust_dt and cust_age_sec <= 82800:
                             upsert_data["status"] = "WAITING_REPLY"
