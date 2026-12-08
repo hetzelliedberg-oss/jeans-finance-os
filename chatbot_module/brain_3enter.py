@@ -28,11 +28,10 @@ BRAND_KNOWLEDGE = """
   • โพสขายาว (ยาว 39 นิ้ว) / 8 ส่วน (ยาว 35 นิ้ว) / กระโปรงงานปักฉลุ: 1,290 บาท | เซ็ตเสื้อ+กางเกง 1,590 บาท | โปร 2 ตัว 2,400 บาท | 3 ตัวลดพิเศษ 3,400 บาท
 - การชำระเงิน & จัดส่ง:
   • ส่งฟรี EMS ทั่วไทย + มีบริการเก็บเงินปลายทาง (COD) ไม่บวกเพิ่ม แกะเช็คของก่อนได้
-  • ช่องทางโอนเงินของร้าน (มีบัญชีเดียวเท่านั้น! ห้ามแต่งเลขบัญชีหรือธนาคารอื่นเช่น กสิกร / 123-4-56789-0 เด็ดขาด!): 📍ช่องทางการโอนเงิน 💙กรุงไทย 752-0-608832 ชื่อบัญชี สุพัตรา จันทร์ดัด โอนแล้วแจ้งสลิปได้เลยค่ะ
   • ใส่ไม่พอดี เปลี่ยนไซส์ได้สบายใจ
   • รายละเอียดเพิ่มเติมจากลูกค้าจริง: ไม่มีซับในแต่ด้านในเก็บเรียบร้อยผ้านุ่มไม่คัน | ไม่ใช่เอวยางยืดสม็อกแต่เป็นผ้ายีนส์ยืดทั้งตัว | เป้าสูง ~13 นิ้ว ปลายขาหน้าผ้ากว้าง ~10–14 นิ้ว (รอบขา 20–28 นิ้ว) | ปกติเย็บมาจากโรงงาน หากให้จ้างช่างนอกเย็บปลายขาเพิ่มคิดค่าบริการ 50 บาท
-- หน้าร้าน 3 สาขาเท่านั้น (เปิดทุกวัน 10:30-21:00 โปรหน้าร้านทุกสาขาตอนนี้: โปร 1 แถม 1 ราคา 1,999 บาท ตกตัวละ 999฿ — ห้ามพูดโปรเก่า ลด 10% หรือ ลด 20% เด็ดขาด! — จังหวัดอื่นเช่น กทม./อุบลฯ ยังไม่มีหน้าร้าน แต่สั่งออนไลน์ส่ง EMS 1-2 วันถึงได้):
-  • ขอนแก่น (KKC): เซ็นทรัลขอนแก่น (เซ็นทรัล 1 / เซ็นทรัลเก่า) ชั้น G โซน showcase ตรงข้ามแว่นท็อปเจริญ (โทร 082-927-1808)
+- หน้าร้าน 3 สาขาเท่านั้น (เปิดทุกวัน 10:30-21:00 โปรหน้าร้าน: ซื้อ 1 ตัวลด 10%, 2 ตัวลด 20%, ครบ 3,000 แถมเสื้อ 1 ตัว — จังหวัดอื่นเช่น กทม./อุบลฯ ยังไม่มีหน้าร้าน แต่สั่งออนไลน์ส่ง EMS 1-2 วันถึงได้):
+  • ขอนแก่น (KKC): เซ็นทรัลขอนแก่น ชั้น G ตรงข้ามแว่นท็อปเจริญ (โทร 082-927-1808)
   • โคราช (KORAT): เซ็นทรัลโคราช ชั้น 1 โซน showcase ติดบันไดเลื่อน ตรงข้ามร้านยืดเปล่า (โทร 083-078-9329)
   • อุดรธานี (UDN): เซ็นทรัลอุดรธานี ชั้น 3 ตรงข้ามร้าน moshi moshi (โทร 093-213-5716)
 """.strip()
@@ -1199,17 +1198,7 @@ def pick_images_for_reply(
     is_followup: bool = False,
     followup_stage: int = 0,
 ) -> List[str]:
-    """STRICT ZERO-WRONG-PHOTO POLICY: ONLY send verified SIZE_CHART when explicitly requested; never guess product/branch photos."""
-    if is_followup or not messages:
-        return []
-    last_c = next(((m.get("text") or "").strip().lower() for m in reversed(messages) if m.get("sender_role") == "customer"), "")
-    already_sent_chart = any(
-        m.get("sender_role") in ("admin", "bot") and ("ตารางไซส์ M" in (m.get("text") or "") or "[BOT_SENT_IMAGE]" in (m.get("text") or ""))
-        for m in messages[-4:]
-    )
-    if "SIZE_CHART" in CURATED_ATTACHMENTS and re.search(r"(ตารางไซ|ตารางขนาด|ขอตาราง|ดูตาราง|ขอดูไซ|ขอดูขนาด)", last_c):
-        if not already_sent_chart:
-            return [f"attachment_id:{CURATED_ATTACHMENTS['SIZE_CHART']}"]
+    """STRICT ZERO-WRONG-PHOTO POLICY: never auto-send unverified product or branch photos."""
     return []
 
 
@@ -1640,7 +1629,8 @@ def generate_3enter_reply(
                 # Universal v1-safe config: NEVER pass response_mime_type or thinking_config (causes 400 on v1!)
                 gen_cfg = types.GenerateContentConfig(temperature=0.55)
                 try:
-                    client = genai.Client(api_key=cur_key, http_options={"api_version": "v1beta"})
+                    # 6-second hard timeout so an overloaded model NEVER hangs 30-45s!
+                    client = genai.Client(api_key=cur_key, http_options={"api_version": "v1beta", "timeout": 6000})
                     resp = client.models.generate_content(
                         model=cand_model,
                         contents=prompt,
@@ -1727,6 +1717,11 @@ def generate_3enter_reply(
                         is_per_min = ("PerMinute" in err_s) or ("input_token_count" in err_s)
                         cooldown_sec = 35 if is_per_min else 900
                         _m429[(k_idx, cand_model)] = time.time() + cooldown_sec
+                        continue
+                    if "503" in err_s or "UNAVAILABLE" in err_s or "timed out" in err_s.lower() or "timeout" in err_s.lower():
+                        # Model-wide 503 spike on Google -> cool down ALL keys for this model for 60s so it jumps straight to fast fallback in 0.01s!
+                        for _all_k in range(len(api_keys)):
+                            _m429[(_all_k, cand_model)] = time.time() + 60
                         continue
                     continue
         except Exception as e:
@@ -1849,28 +1844,10 @@ def _enforce_1line_human_bubbles(bubbles: List[str], max_len: int = 68, max_bubb
         ("สะดวกโอน", "รับโอน"),
         ("สะดวกรับ", "รับ"),
         ("สะดวกเป็น", "รับเป็น"),
-        ("สะดวกแวะ", "แวะ"),
-        ("สะดวกไป", "ไป"),
-        ("สะดวกมา", "แวะมา"),
-        ("สะดวกเข้ามา", "แวะเข้ามา"),
-        ("สะดวกแจ้ง", "แจ้ง"),
-        ("สะดวกวันไหน", "ว่างวันไหน"),
-        ("ถ้าไม่สะดวก", "ถ้าไม่ว่าง"),
-        ("ยังไม่สะดวก", "ยังไม่ว่าง"),
-        ("สะดวก", ""),
         ("ได้เลยได้เลย", "ได้เลย"),
     )
     final_out: List[str] = []
     for item in out:
-        if re.search(r"\[[A-Z0-9_]{4,}\]", item):
-            item = re.sub(r"\[[A-Z0-9_]{4,}\]", "", item).strip()
-        if re.search(r"ลด\s*(?:10|15|20|30)\s*%", item):
-            item = "หน้าสาขามีโปร 1 แถม 1 ราคา 1,999 บาท ตกตัวละ 999฿ ค่ะ" if any(k in item for k in ("หน้าร้าน", "สาขา")) else "รับ 2 ตัวมีโปรคุ้มกว่าส่งฟรี EMS ให้เลยค่ะ"
-        if re.search(r"(?:เลขบัญชี|ชื่อบัญชี|ธนาคารกสิกร|กสิกรไทย|ไทยพาณิชย์|ธนาคารกรุงเทพ|กรุงศรี|ออมสิน|123-?4-?56789|\b\d{3}-\d-\d{5}-\d\b)", item):
-            if "752-0-608832" not in item and "7520608832" not in item:
-                item = "📍ช่องทางการโอนเงิน 💙กรุงไทย 752-0-608832 ชื่อบัญชี สุพัตรา จันทร์ดัด โอนแล้วแจ้งสลิปได้เลยค่ะ"
-        if not item:
-            continue
         if "http" not in item:
             if not item.startswith("📍"):
                 for _old, _new in _TONE_FIXES:
