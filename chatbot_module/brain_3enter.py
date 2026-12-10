@@ -1199,18 +1199,43 @@ def pick_images_for_reply(
     is_followup: bool = False,
     followup_stage: int = 0,
 ) -> List[str]:
-    """STRICT ZERO-WRONG-PHOTO POLICY: ONLY send verified SIZE_CHART when explicitly requested; never guess product/branch photos."""
+    """VERIFIED CURATED PHOTO CATALOG (0% wrong-SKU risk):
+    Uses ONLY visually verified permanent Meta attachment_ids in CURATED_ATTACHMENTS when customer explicitly asks."""
     if is_followup or not messages:
         return []
     last_c = next(((m.get("text") or "").strip().lower() for m in reversed(messages) if m.get("sender_role") == "customer"), "")
+    already_sent_bot_img = any(
+        m.get("sender_role") == "bot" and "[BOT_SENT_IMAGE]" in (m.get("text") or "")
+        for m in messages[-6:]
+    )
     already_sent_chart = any(
         m.get("sender_role") in ("admin", "bot") and ("ตารางไซส์ M" in (m.get("text") or "") or "[BOT_SENT_IMAGE]" in (m.get("text") or ""))
         for m in messages[-4:]
     )
+    # 1) Size chart (always priority when asked)
     if "SIZE_CHART" in CURATED_ATTACHMENTS and re.search(r"(ตารางไซ|ตารางขนาด|ขอตาราง|ดูตาราง|ขอดูไซ|ขอดูขนาด)", last_c):
         if not already_sent_chart:
             return [f"attachment_id:{CURATED_ATTACHMENTS['SIZE_CHART']}"]
-    return []
+        return []
+    if already_sent_bot_img:
+        return []
+    # 2) Storefront landmark photo for explicit branch location questions
+    if branch in BRANCH_IMAGES and re.search(r"(หน้าร้าน|อยู่ตรงไหน|อยู่ติด|ติดอะไร|โซนไหน|ชั้นไหน|ขอดูร้าน)", last_c):
+        return [BRANCH_IMAGES[branch][0]]
+    # 3) Verified product style photos ONLY when customer explicitly asks to see models/styles/photos
+    asks_visual = bool(re.search(r"(ขอดู|ดูแบบ|มีแบบไหน|มีลายไหน|ส่งรูป|ดูรูป|มีกี่แบบ|มีกี่ลาย|ลายไหนบ้าง|แบบไหนบ้าง)", last_c))
+    if not asks_visual:
+        return []
+    if re.search(r"(กระโปรง|skirt)", last_c):
+        return [f"attachment_id:{CURATED_ATTACHMENTS['SKIRT']}", f"attachment_id:{CURATED_ATTACHMENTS['SKIRT_CHOICE']}"]
+    if re.search(r"(ขาม้า|ขาบาน)", last_c):
+        return [f"attachment_id:{CURATED_ATTACHMENTS['STYLE_FLARE']}"]
+    if re.search(r"(เพชร|คริสตัล|แถบเพชร)", last_c):
+        return [f"attachment_id:{CURATED_ATTACHMENTS['PRODUCT_RHINESTONE']}"]
+    if re.search(r"(ปักดอก|ลายดอก|ทานตะวัน)", last_c):
+        return [f"attachment_id:{CURATED_ATTACHMENTS['PRODUCT_FLOWER']}", f"attachment_id:{CURATED_ATTACHMENTS['PRODUCT_SUNFLOWER']}"]
+    # General "มีแบบไหนบ้าง / ขอดูแบบ" -> send 2 verified bestselling styles
+    return [f"attachment_id:{CURATED_ATTACHMENTS['PRODUCT_FLOWER']}", f"attachment_id:{CURATED_ATTACHMENTS['PRODUCT_RHINESTONE']}"]
 
 
 def pick_image_for_reply(
@@ -1273,10 +1298,13 @@ def analyze_customer_image_with_gemini(image_url: str) -> Optional[Dict[str, Any
 
         img_bytes = _req.get(image_url, timeout=15).content
         prompt = (
-            "วิเคราะห์รูปภาพที่ลูกค้าส่งมาในแชทร้านยีนส์ ตอบเป็น JSON เท่านั้น: "
+            "วิเคราะห์รูปภาพที่ลูกค้าส่งมาในแชทร้านยีนส์ Jeans Around ตอบเป็น JSON เท่านั้น: "
             '{"type": "SLIP" | "ADDRESS" | "PRODUCT" | "OTHER", '
-            '"extracted_text": "สรุปยอดโอน/ชื่อ-ที่อยู่-เบอร์โทร/รุ่นสินค้าที่เห็นในภาพ", '
-            '"amount": 0}'
+            '"extracted_text": "สรุปยอดโอน/ชื่อ-ที่อยู่-เบอร์โทร/ข้อความที่เห็นในภาพ", '
+            '"item_desc": "ถ้าเป็นรูปสินค้าให้ระบุทรงและสีที่เห็นจริง เช่น กางเกงยีนส์ขายาวปักดอกสีฟ้า / ยีนส์สี่ส่วนสีดำ / กระโปรงยีนส์ปักฉลุ (ห้ามเดารหัส SKU)", '
+            '"visible_price": 0, '
+            '"amount": 0} '
+            "กฎเหล็ก: visible_price ใส่เฉพาะตัวเลขราคาที่เขียนอยู่ในภาพจริงๆ เท่านั้น ถ้าไม่มีราคาในภาพให้ใส่ 0 ห้ามเดาเด็ดขาด!"
         )
         for cand_model in dict.fromkeys([model_name, "gemini-2.5-flash"]):
             for api_key in api_keys:

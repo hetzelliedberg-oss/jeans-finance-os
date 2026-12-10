@@ -139,34 +139,64 @@ async def process_customer_turn(psid: str, trigger_type: str = "INSTANT_REPLY") 
             )
             img_url = last_cust_msg[7:-1] if last_cust_msg.startswith("[IMAGE:") and last_cust_msg.endswith("]") else ""
             vision = await asyncio.to_thread(analyze_customer_image_with_gemini, img_url)
-            if vision and vision.get("type") in ("SLIP", "ADDRESS"):
+            v_type = (vision or {}).get("type", "OTHER")
+            if vision and v_type in ("SLIP", "ADDRESS"):
                 extracted = vision.get("extracted_text") or "ส่งสลิป/ที่อยู่ทางรูปภาพ"
-                synthetic_msgs = messages + [{"sender_role": "customer", "text": f"โอนแล้ว {extracted}", "created_at": utc_now_iso()}]
+                prefix = "โอนแล้ว " if v_type == "SLIP" else ""
+                synthetic_msgs = messages + [{"sender_role": "customer", "text": f"{prefix}{extracted}", "created_at": utc_now_iso()}]
                 dry_run = get_bool_setting("dry_run_mode", True)
                 closed = await asyncio.to_thread(
                     close_and_record_order, psid, conv.get("customer_name", "ลูกค้า"), synthetic_msgs, branch, conv.get("ad_name") or "", dry_run
                 )
-                # Silent handoff on slip/address photo -> let human admin verify slip & bill (never send auto-summed bill!)
-                upsert_conversation({"psid": psid, "branch": branch, "status": "WON", "next_followup_at": None})
-                log_grill(psid, conv.get("customer_name", "ลูกค้า"), trigger_type, "HANDOFF_ORDER", f"Vision OCR ({vision.get('type')}, silent handoff): {extracted}", [])
-                return {"decision": "HANDOFF_ORDER", "order": closed["order"], "bubbles": []}
+                order_obj = closed.get("order") or {}
+                has_contact = bool(order_obj.get("phone") and order_obj.get("address") and len(str(order_obj.get("address"))) >= 10)
+                if v_type == "SLIP":
+                    reply_bubs = (
+                        ["ได้รับสลิปโอนเงินเรียบร้อยแล้วค่ะพี่ หนูบันทึกยอดและเตรียมแพ็กจัดส่งฟรี EMS รอบวันนี้ให้เลยนะคะ", "รอรับของ 1–2 วันทำการได้เลยค่า ขอบคุณมากๆ ที่อุดหนุนนะคะ 🙏"]
+                        if has_contact
+                        else ["ได้รับสลิปโอนเงินเรียบร้อยแล้วค่ะพี่ หนูบันทึกยอดไว้ให้แล้วนะคะ", "รบกวนพี่พิมพ์ ชื่อ-ที่อยู่-เบอร์โทร จัดส่งให้หนูหน่อยค่า เดี๋ยวรีบแพ็กส่งฟรี EMS รอบวันนี้ให้เลย"]
+                    )
+                else:
+                    reply_bubs = closed.get("confirm_bubbles") or []
+                if reply_bubs:
+                    send_res = await meta_client.send_3enter_sequence(psid, reply_bubs, dry_run=dry_run)
+                    if not dry_run and send_res.get("ok"):
+                        now_v = utc_now_iso()
+                        sids = send_res.get("msg_ids") or []
+                        for idx, b_text in enumerate(reply_bubs):
+                            save_message(sids[idx] if idx < len(sids) else f"bot_vis_{psid}_{now_v}_{idx}", psid, "bot", b_text, now_v)
+                upsert_conversation({"psid": psid, "branch": branch, "status": "WON" if has_contact else "WAITING_REPLY", "next_followup_at": None if has_contact else _compute_next_followup_iso(0)})
+                log_grill(psid, conv.get("customer_name", "ลูกค้า"), trigger_type, "HANDOFF_ORDER", f"Vision Solo ({v_type}): {extracted[:100]}", reply_bubs)
+                return {"decision": "HANDOFF_ORDER", "order": order_obj, "bubbles": reply_bubs}
 
-            upsert_conversation({"psid": psid, "branch": branch, "status": "HANDOFF", "next_followup_at": None})
-            await asyncio.to_thread(
-                notify_admins_boss_mode,
-                branch,
-                conv.get("customer_name", "ลูกค้า"),
-                psid,
-                "IMAGE_RECEIVED",
-                "[ส่งรูปภาพ/สลิปเข้ามา]",
-                "ลูกค้าส่งรูปภาพ/สลิปเข้ามา",
-                "",
-                conv.get("ad_name") or "",
-                0,
-                img_url,
-            )
-            log_grill(psid, conv.get("customer_name", "ลูกค้า"), trigger_type, "HANDOFF_IMAGE", f"Escalated image to admins: {img_url}", [])
-            return {"decision": "HANDOFF_IMAGE", "image_url": img_url}
+            if vision and v_type == "PRODUCT":
+                item_desc = (vision.get("item_desc") or vision.get("extracted_text") or "กางเกงยีนส์ปักฉลุ").strip()
+                vis_price = int(vision.get("visible_price") or vision.get("amount") or 0)
+                price_note = f"ราคาที่เห็นในรูป {vis_price:,} บาท" if vis_price in (990, 1090, 1100, 1190, 1290, 1390, 1590, 1950, 1999, 2100, 2200, 2300, 2400) else "ในรูปไม่ได้เขียนราคาไว้ (ห้ามเดาราคาเอง ให้ชมรุ่นที่เห็นและถามเอว/สะโพกเพื่อเช็กไซส์พร้อมส่งทันที)"
+                messages = list(messages) + [{
+                    "sender_role": "customer",
+                    "text": f"ลูกค้าส่งรูปสินค้าเข้ามาดู: {item_desc} | {price_note}",
+                    "created_at": utc_now_iso(),
+                }]
+                intent = "ASK_STOCK_MODEL"
+                # Fall through directly to 3-Enter AI Closer below (ZERO silence on product photos!)
+            else:
+                upsert_conversation({"psid": psid, "branch": branch, "status": "HANDOFF", "next_followup_at": None})
+                await asyncio.to_thread(
+                    notify_admins_boss_mode,
+                    branch,
+                    conv.get("customer_name", "ลูกค้า"),
+                    psid,
+                    "IMAGE_RECEIVED",
+                    "[ส่งรูปภาพเข้ามา]",
+                    "ลูกค้าส่งรูปภาพเข้ามา",
+                    "",
+                    conv.get("ad_name") or "",
+                    0,
+                    img_url,
+                )
+                log_grill(psid, conv.get("customer_name", "ลูกค้า"), trigger_type, "HANDOFF_IMAGE", f"Escalated image to admins: {img_url}", [])
+                return {"decision": "HANDOFF_IMAGE", "image_url": img_url}
 
         if decision == "HANDOFF_ORDER_EDIT":
             dry_run = get_bool_setting("dry_run_mode", True)
