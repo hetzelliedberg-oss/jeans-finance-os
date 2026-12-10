@@ -1582,7 +1582,7 @@ def _fetch_real_meta_ads_stats(days: int) -> Dict[str, Any]:
             params={
                 "date_preset": preset,
                 "level": "campaign",
-                "fields": "campaign_name,spend,actions",
+                "fields": "campaign_id,campaign_name,spend,actions",
                 "limit": 25,
                 "access_token": tok,
             },
@@ -1601,6 +1601,7 @@ def _fetch_real_meta_ads_stats(days: int) -> Dict[str, Any]:
                 ccpr = round(csp / cl, 1) if cl > 0 else round(csp, 1)
                 flag = "BLEEDER" if (csp >= 350 and (cl == 0 or ccpr >= 120)) else ("WINNER" if (cl >= 3 and ccpr <= 80) else "OK")
                 camps.append({
+                    "id": crow.get("campaign_id") or "",
                     "name": crow.get("campaign_name") or "-",
                     "spend": round(csp, 0),
                     "leads": cl,
@@ -1694,6 +1695,7 @@ async def api_mobile_summary(days: int = 7):
     fin_orders_sales = 0
     fin_prev_sales = 0
     fin_transfer = 0
+    fin_multi_cnt = 0
     fin_recent_orders = []
     for fin_path in (
         os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data", "finance_hub.db"),
@@ -1704,11 +1706,12 @@ async def api_mobile_summary(days: int = 7):
                 fconn = sqlite3.connect(fin_path, timeout=5.0)
                 fconn.row_factory = sqlite3.Row
                 frow = fconn.execute(
-                    "SELECT COUNT(*), COALESCE(SUM(total_sales), 0) FROM orders WHERE source_channel = 'online' AND order_date >= ?",
+                    "SELECT COUNT(*), COALESCE(SUM(total_sales), 0), SUM(CASE WHEN total_pieces >= 2 OR total_sales >= 1500 THEN 1 ELSE 0 END) FROM orders WHERE source_channel = 'online' AND order_date >= ?",
                     (since_bkk_date,),
                 ).fetchone()
                 fin_orders_cnt = int(frow[0] or 0)
                 fin_orders_sales = int(round(float(frow[1] or 0)))
+                fin_multi_cnt = int(frow[2] or 0)
                 fprev = fconn.execute(
                     "SELECT COALESCE(SUM(total_sales), 0) FROM orders WHERE source_channel = 'online' AND order_date >= ? AND order_date < ?",
                     (prev_bkk_date, since_bkk_date),
@@ -1756,6 +1759,8 @@ async def api_mobile_summary(days: int = 7):
     growth_pct = round(((eff_sales - fin_prev_sales) / fin_prev_sales * 100.0), 1) if fin_prev_sales > 0 else None
     recent_orders = cb_recent_orders if cb_recent_orders else fin_recent_orders
     rules = list_learned_patterns()[:12]
+    multi_item_pct = round((fin_multi_cnt / eff_orders * 100.0), 1) if eff_orders > 0 else 0.0
+    audits = list_self_audit_logs(limit=10)
 
     return {
         "ok": True,
@@ -1766,6 +1771,7 @@ async def api_mobile_summary(days: int = 7):
         "cpr": meta_stats.get("cpr", 0.0),
         "roas": roas,
         "aov": aov,
+        "multi_item_pct": multi_item_pct,
         "orders_count": eff_orders,
         "orders_sales": eff_sales,
         "growth_pct": growth_pct,
@@ -1776,9 +1782,87 @@ async def api_mobile_summary(days: int = 7):
         "campaigns": meta_stats.get("campaigns", []),
         "hot_leads": hot_leads,
         "learned_rules": rules,
+        "audit_logs": audits,
         "recent_orders": recent_orders,
         "recent_conversations": recent_msgs,
     }
+
+
+@app.post("/api/mobile-pause-campaign/{campaign_id}")
+async def api_mobile_pause_campaign(campaign_id: str):
+    """Owner 1-Click Stop Bleeding: pauses a Meta campaign directly from Command Center."""
+    import requests as _req
+    tok = meta_client.get_user_token()
+    if not tok or not campaign_id:
+        raise HTTPException(status_code=400, detail="Missing token or campaign_id")
+    r = await asyncio.to_thread(
+        _req.post,
+        f"https://graph.facebook.com/v21.0/{campaign_id}",
+        data={"status": "PAUSED", "access_token": tok},
+        timeout=15,
+    )
+    if not r.ok:
+        raise HTTPException(status_code=400, detail=r.text[:200])
+    _META_ADS_CACHE.clear()
+    return {"ok": True, "campaign_id": campaign_id, "status": "PAUSED"}
+
+
+@app.post("/api/mobile-self-heal")
+async def api_mobile_self_heal():
+    """Self-Healing AI Auto-Trainer: scans recent Meta Inbox chats for real admin apologies/corrections,
+    extracts root-cause rules, saves into learned_patterns (priority 80), and logs to self_audit_logs."""
+    import requests as _req
+    from db import upsert_learned_pattern, log_self_audit
+    tok = meta_client.get_page_token()
+    page_id = meta_client.page_id or "359833590537243"
+    if not tok:
+        raise HTTPException(status_code=400, detail="Missing page token")
+
+    apology_cues = ("ขออภัย", "ขอโทษ", "ข้อความอัตโนมัติ", "ระบบอัตโนมัติ", "ระบบตอบ", "ตอบผิด", "แจ้งผิด", "ส่งผิด", "ไม่ใช่ค่ะ")
+    r = await asyncio.to_thread(
+        _req.get,
+        f"https://graph.facebook.com/v21.0/{page_id}/conversations",
+        params={"fields": "id,participants,messages.limit(15){message,from,created_time}", "limit": 40, "access_token": tok},
+        timeout=25,
+    )
+    if not r.ok:
+        raise HTTPException(status_code=500, detail="Meta fetch failed")
+
+    convs = r.json().get("data") or []
+    healed = []
+    for c in convs:
+        parts = (c.get("participants") or {}).get("data") or []
+        cust = next((p for p in parts if str(p.get("id")) != page_id), None)
+        psid = str(cust["id"]) if cust else "unknown"
+        cname = cust.get("name") if cust else "ลูกค้า"
+        msgs = list(reversed((c.get("messages") or {}).get("data") or []))
+        for idx, m in enumerate(msgs):
+            fid = str((m.get("from") or {}).get("id") or "")
+            txt = (m.get("message") or "").strip()
+            if fid == page_id and any(k in txt for k in apology_cues):
+                cust_q = ""
+                for j in range(idx - 1, -1, -1):
+                    if str((msgs[j].get("from") or {}).get("id") or "") != page_id:
+                        cust_q = (msgs[j].get("message") or "").strip()[:120]
+                        break
+                if not cust_q:
+                    continue
+                topic = f"SELF_HEAL_{cname[:18]}"
+                upsert_learned_pattern(
+                    topic=topic,
+                    branch="ONLINE",
+                    customer_intent="AUTO_SELF_HEAL",
+                    customer_example=cust_q,
+                    admin_reply_example=txt[:180],
+                    enter1=txt[:120],
+                    win_count=80,
+                )
+                note = f"จับเคสแอดมินแก้คำตอบ ({cname}): ลูกค้าถาม '{cust_q[:45]}' -> แอดมินแก้ '{txt[:55]}'"
+                log_self_audit(psid, "SELF_HEALED", note)
+                healed.append({"customer": cname, "question": cust_q, "correction": txt[:120]})
+                break
+
+    return {"ok": True, "scanned_convs": len(convs), "healed_count": len(healed), "healed": healed[:10]}
 
 
 class TrainRulePayload(BaseModel):

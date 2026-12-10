@@ -817,6 +817,17 @@ def grill_conversation(
                 "intent": intent,
                 "already_covered": covered,
             }
+        # Never fire sales follow-up on shipping-delay / missing-item / complaint threads (e.g. Wassana Dec 10)
+        delay_or_claim_cues = ("ยังไม่ได้รับ", "ยังไม่ได้ส่ง", "ล่าช้า", "ส่งผิด", "เคลม", "เปลี่ยนไซส์", "ของยังไม่ถึง", "ตามของ", "คืนเงิน")
+        if any(k in all_cust_text or k in all_page_text for k in delay_or_claim_cues):
+            return {
+                "decision": "BLOCK",
+                "end_conversation": True,
+                "reason": "Shipping delay / claim thread detected -> Stop sales follow-ups permanently",
+                "branch": branch,
+                "intent": intent,
+                "already_covered": covered,
+            }
         if conv_meta.get("status") in ("HANDOFF", "HANDOFF_ALERTED", "HANDOFF_CRITICAL", "HANDOFF_UNREACHABLE", "WON", "CLOSED_GRACEFULLY"):
             return {
                 "decision": "BLOCK",

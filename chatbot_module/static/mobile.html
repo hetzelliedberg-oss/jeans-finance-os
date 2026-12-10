@@ -93,10 +93,15 @@
     <div id="ordersList"></div>
   </div>
 
-  <!-- TAB 3: 1-CLICK AI BRAIN TRAINER + SKU CATALOG -->
+  <!-- TAB 3: SELF-HEALING AI AUTO-TRAINER -->
   <div id="sec-train" class="section">
-    <h1>🧠 สอนสมอง AI (แก้คำตอบถาวร)</h1>
-    <div class="sub">เจอ AI ตอบไม่ดี พิมพ์สอนตรงนี้ -> มีผลทันทีในแชทถัดไป (Priority สูงสุด)</div>
+    <h1>🧠 สมอง AI & ซ่อมข้อผิดพลาดอัตโนมัติ</h1>
+    <div class="sub">กดปุ่มด้านล่างให้ AI สแกนแชทที่แอดมินต้องขอโทษ/แก้ให้ -> ดึงบทเรียนเข้าสมอง AI เองทันที</div>
+    <button class="btn-primary" id="btnHeal" onclick="runSelfHeal()" style="background:#0f766e;margin-bottom:10px;">🧬 สแกนข้อผิดพลาด & เทรนสมอง AI อัตโนมัติ</button>
+    <div id="healStatus" class="sub"></div>
+    <h2>ประวัติ AI จับผิดและซ่อมสมองตัวเอง</h2>
+    <div id="auditList"></div>
+    <h2>สอนกฎเพิ่มเอง (Priority สูงสุด)</h2>
     <div class="list-card">
       <input id="tTopic" placeholder="หัวข้อ เช่น ลูกค้าถามโปร 2 ตัว / ลูกค้าถามผ้ายืดไหม" />
       <input id="tCust" placeholder="ตัวอย่างคำถามลูกค้า เช่น ซื้อ 2 ตัวลดไหม" />
@@ -151,6 +156,32 @@ function setDays(d){
   document.querySelectorAll('.rbtn').forEach(b=>b.classList.toggle('active', Number(b.dataset.d)===d));
   loadSummary();
 }
+async function pauseBleeder(cid, name, btn){
+  if(!confirm(`ยืนยันปิดแคมเปญดูดเงิน:\n${name}?`)) return;
+  btn.disabled = true; btn.textContent = 'กำลังปิด...';
+  try {
+    const r = await fetch(`${BASE}/api/mobile-pause-campaign/${cid}`, {method:'POST'});
+    if(!r.ok) throw new Error('HTTP ' + r.status);
+    btn.textContent = '✅ ปิดแล้ว';
+  } catch(e) {
+    btn.textContent = '❌ ปิดไม่ได้'; btn.disabled = false;
+  }
+}
+async function runSelfHeal(){
+  const btn = document.getElementById('btnHeal');
+  const st = document.getElementById('healStatus');
+  btn.disabled = true; btn.textContent = 'กำลังสแกนแชทจริง...';
+  try {
+    const r = await fetch(`${BASE}/api/mobile-self-heal`, {method:'POST'});
+    const d = await r.json();
+    st.textContent = `✅ สแกน ${d.scanned_convs||0} แชทล่าสุด — จับเคสแอดมินแก้คำตอบและเทรนเข้าสมอง AI แล้ว ${d.healed_count||0} กฎ!`;
+    loadSummary();
+  } catch(e) {
+    st.textContent = `❌ สแกนไม่สำเร็จ (${e.message})`;
+  } finally {
+    btn.disabled = false; btn.textContent = '🧬 สแกนข้อผิดพลาด & เทรนสมอง AI อัตโนมัติ';
+  }
+}
 async function fireFollowup(psid, btn){
   btn.disabled = true; btn.textContent = 'กำลังส่ง...';
   try {
@@ -202,13 +233,16 @@ async function loadSummary(){
     document.getElementById('valOrd').textContent = `${fmt(d.orders_count)} บิล`;
     document.getElementById('valWinRate').textContent = `Win จริง ${d.win_rate_pct}% (จาก ${fmt(d.leads_count)} ทัก)`;
     document.getElementById('valAov').textContent = `฿${fmt(d.aov)}`;
-    document.getElementById('valPending').textContent = `โอน ${fmt(d.pending_transfer_count)} รายการ • เป้าอัพเซล ≥ ฿1,500`;
+    document.getElementById('valPending').textContent = `อัพเซล ≥2 ตัว ${d.multi_item_pct||0}% • โอน ${fmt(d.pending_transfer_count)}`;
 
     document.getElementById('campaignsList').innerHTML = (d.campaigns||[]).map(c=>`
       <div class="list-card">
         <div class="row-between">
           <b style="font-size:13px;">${c.name}</b>
-          <span class="badge ${c.flag==='BLEEDER'?'bleed':(c.flag==='WINNER'?'won':'')}">${c.flag==='BLEEDER'?'🔥 ดูดเงิน':(c.flag==='WINNER'?'✅ ทำเงิน':'ปกติ')}</span>
+          <div style="display:flex;gap:6px;align-items:center;">
+            <span class="badge ${c.flag==='BLEEDER'?'bleed':(c.flag==='WINNER'?'won':'')}">${c.flag==='BLEEDER'?'🔥 ดูดเงิน':(c.flag==='WINNER'?'✅ ทำเงิน':'ปกติ')}</span>
+            ${c.flag==='BLEEDER' && c.id ? `<button class="btn-sm" style="background:#dc2626;" onclick="pauseBleeder('${c.id}','${(c.name||'').replace(/'/g,'')}',this)">⏸️ ปิดแอด</button>` : ''}
+          </div>
         </div>
         <div style="font-size:12px;color:#4b5563;margin-top:4px;">ใช้ไป <b>฿${fmt(c.spend)}</b> • ทัก <b>${c.leads}</b> • CPR <b>฿${c.cpr}</b></div>
       </div>`).join('') || '<div class="sub">ยังไม่มีข้อมูลแคมเปญ</div>';
@@ -226,6 +260,12 @@ async function loadSummary(){
     document.getElementById('ordersList').innerHTML = (d.recent_orders||[]).map(o=>`
       <div class="list-card"><div class="row-between"><b>${o.customer_name||'-'}</b><span class="badge won">฿${fmt(o.amount)} (${o.payment_method||'-'})</span></div>
       <div style="font-size:12.5px;color:#4b5563;margin-top:4px;">${o.items||'-'} • ${o.phone||'-'}</div></div>`).join('') || '<div class="sub">ยังไม่มีออเดอร์</div>';
+
+    document.getElementById('auditList').innerHTML = (d.audit_logs||[]).map(a=>`
+      <div class="list-card">
+        <div class="row-between"><b>${a.outcome||'AUDIT'}</b><span class="badge won">${(a.created_at||'').slice(5,16).replace('T',' ')}</span></div>
+        <div style="font-size:12px;color:#374151;margin-top:4px;">${a.note||'-'}</div>
+      </div>`).join('') || '<div class="sub">กดปุ่มสีเขียวด้านบนเพื่อเริ่มสแกนข้อผิดพลาดอัตโนมัติ</div>';
 
     document.getElementById('rulesList').innerHTML = (d.learned_rules||[]).map(r=>`
       <div class="list-card">
