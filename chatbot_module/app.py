@@ -1476,13 +1476,12 @@ async def api_simulate(req: SimulateRequest):
 
 
 # ─── MOBILE EXECUTIVE DASHBOARD + LIVE PRODUCT CATALOG (100% REAL FACT DATA) ───
-@app.get("/mobile", response_class=HTMLResponse)
+@app.get("/mobile")
 async def mobile_dashboard_page():
     mobile_html = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static", "mobile.html")
     if os.path.exists(mobile_html):
-        with open(mobile_html, "r", encoding="utf-8") as f:
-            return HTMLResponse(f.read())
-    return HTMLResponse("<h3>Mobile Dashboard not found</h3>", status_code=404)
+        return FileResponse(mobile_html)
+    raise HTTPException(status_code=404, detail="Mobile Dashboard not found")
 
 
 @app.get("/api/mobile-summary")
