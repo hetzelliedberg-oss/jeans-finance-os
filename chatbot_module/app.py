@@ -1196,14 +1196,24 @@ async def keepalive_loop() -> None:
 
 
 async def ads_monitor_loop() -> None:
-    """24/7 Meta Ads Spend Watchdog: checks today's spend every 5 min and pauses underperforming Ad Sets."""
+    """24/7 Meta Ads Spend Watchdog + Daily 20:00 BKK Cloud MyOrder Cross-Audit (runs even when local PC is OFF)."""
     await asyncio.sleep(30)
+    last_audit_date = ""
     while True:
         try:
             dry_run = get_bool_setting("dry_run_mode", False) or (not get_bool_setting("ads_auto_cut_enabled", False))
             res = await asyncio.to_thread(run_ads_monitor_cycle, dry_run)
             if res.get("paused_count"):
                 print(f"[AdsMonitor] Paused {res['paused_count']} adsets: {[p['adset_id'] for p in res['paused']]}")
+            # Daily 20:00 BKK Cloud Cross-Audit -> Telegram (runs 24/7 even when local PC is OFF)
+            bkk_now = datetime.now(BKK_TZ)
+            today_str = bkk_now.strftime("%Y-%m-%d")
+            if bkk_now.hour == 20 and last_audit_date != today_str:
+                last_audit_date = today_str
+                from myorder_audit import run_myorder_cross_audit
+                rep = await asyncio.to_thread(run_myorder_cross_audit, [], 3)
+                if rep.get("total_myorder_orders", 0) > 0:
+                    await _send_myorder_audit_telegram(rep)
         except Exception as e:
             print(f"[AdsMonitor] Error: {e}")
         await asyncio.sleep(300)
