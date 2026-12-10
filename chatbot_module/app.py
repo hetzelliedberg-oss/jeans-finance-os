@@ -10,7 +10,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 
 from dotenv import load_dotenv
-from fastapi import FastAPI, HTTPException, Query, Request, Response
+from fastapi import FastAPI, File, HTTPException, Query, Request, Response, UploadFile
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
@@ -1929,4 +1929,70 @@ async def api_upsert_product(req: ProductCatalogPayload):
 async def api_delete_product(sku: str):
     from db import delete_product_catalog
     return {"ok": delete_product_catalog(sku)}
+
+
+# ─── MYORDER FULL-LOOP CROSS-AUDIT (PAGE/TELEGRAM <-> MYORDER.AI) ───
+class MyOrderAuditPayload(BaseModel):
+    orders: List[Dict[str, Any]] = []
+    days_back: int = 3
+    send_telegram: bool = False
+
+
+async def _send_myorder_audit_telegram(report: Dict[str, Any]) -> bool:
+    c = report.get("counts") or {}
+    total_alerts = (
+        int(c.get("missing_in_myorder", 0))
+        + int(c.get("not_shipped", 0))
+        + int(c.get("mismatches", 0))
+        + int(c.get("returned", 0))
+    )
+    if total_alerts == 0:
+        return False
+    lines = [
+        f"🔍 <b>MyOrder Auto-Audit ({report.get('date_from')} ถึง {report.get('date_to')})</b>",
+        f"• เพจ/TG: {report.get('total_page_orders',0)} บิล | MyOrder: {report.get('total_myorder_orders',0)} บิล | ตรงกัน: {report.get('matched_count',0)}",
+        f"🚨 ขายแล้วลืมเปิดบิล MyOrder: <b>{c.get('missing_in_myorder',0)}</b>",
+        f"🚨 เปิดบิลแล้วค้างส่ง/ไร้เลขพัสดุ: <b>{c.get('not_shipped',0)}</b>",
+        f"🚨 ยอดเงิน/โอน-COD ไม่ตรง: <b>{c.get('mismatches',0)}</b>",
+        f"🚨 พัสดุตีกลับ (เช็กของเข้าสต็อก): <b>{c.get('returned',0)}</b>",
+        f"⚠️ รอชำระเงินค้าง >2 วัน: <b>{c.get('unpaid',0)}</b>",
+    ]
+    for m in (report.get("missing_in_myorder") or [])[:5]:
+        lines.append(f"  ❌ ตกหล่น: {m.get('customer_name')} ({m.get('phone')}) ฿{m.get('amount')} [{m.get('order_date')}]")
+    for mm in (report.get("mismatches") or [])[:5]:
+        lines.append(f"  ⚠️ ยอดเพี้ยน: {mm.get('customer_name')} เพจ ฿{mm.get('page_amount')} vs MyOrder ฿{mm.get('myorder_amount')}")
+    for rt in (report.get("returned") or [])[:5]:
+        lines.append(f"  📦 ตีกลับ: {rt.get('customer_name')} ({rt.get('tracking_no')}) {rt.get('parcel_status')}")
+    try:
+        from telegram_notifier import send_telegram_text
+        return await send_telegram_text("\n".join(lines))
+    except Exception as e:
+        logger.warning("MyOrder audit Telegram alert error: %s", e)
+        return False
+
+
+@app.post("/api/myorder-audit")
+async def api_myorder_audit(req: MyOrderAuditPayload):
+    from myorder_audit import run_myorder_cross_audit
+    report = await asyncio.to_thread(run_myorder_cross_audit, req.orders, req.days_back)
+    if req.send_telegram:
+        await _send_myorder_audit_telegram(report)
+    return report
+
+
+@app.post("/api/myorder-audit-upload")
+async def api_myorder_audit_upload(file: UploadFile = File(...), days_back: int = 7):
+    from myorder_audit import parse_myorder_excel_bytes, run_myorder_cross_audit
+    raw = await file.read()
+    orders = await asyncio.to_thread(parse_myorder_excel_bytes, raw, file.filename or "")
+    report = await asyncio.to_thread(run_myorder_cross_audit, orders, days_back)
+    await _send_myorder_audit_telegram(report)
+    return report
+
+
+@app.get("/api/myorder-audit/latest")
+async def api_myorder_audit_latest():
+    from myorder_audit import get_latest_myorder_audit
+    rep = get_latest_myorder_audit()
+    return rep or {"ok": True, "empty": True, "counts": {}}
 

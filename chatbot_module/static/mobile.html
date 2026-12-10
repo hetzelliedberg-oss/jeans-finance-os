@@ -131,11 +131,23 @@
     </div>
     <div id="productsList"></div>
   </div>
+
+  <!-- TAB 5: MYORDER FULL-LOOP CROSS-AUDIT -->
+  <div id="sec-audit" class="section">
+    <h1>🔍 Audit MyOrder (กันตกหล่น 100%)</h1>
+    <div class="sub">เทียบออเดอร์ต่อออเดอร์ระหว่าง <b>ยอดขายเพจ</b> vs <b>MyOrder.ai</b> — ซิงก์อัตโนมัติทุก 15 นาทีจาก Chrome หรือโยนไฟล์ Export excel ตรงนี้</div>
+    <div class="list-card">
+      <input type="file" id="moFile" accept=".xlsx,.csv" style="margin-bottom:8px;" />
+      <button class="btn-primary" id="btnMoUpload" onclick="uploadMyOrderExcel()" style="background:#0f172a;">📤 อัปโหลด Excel จาก MyOrder เพื่อ Audit ทันที</button>
+    </div>
+    <div id="auditSummary"></div>
+  </div>
 </div>
 
 <nav class="nav">
-  <button class="nbtn active" onclick="showTab('summary',this)">📊<span>ROAS จริง</span></button>
+  <button class="nbtn active" onclick="showTab('summary',this)">📊<span>ROAS</span></button>
   <button class="nbtn" onclick="showTab('orders',this)">⚡<span>ปิดบิล</span></button>
+  <button class="nbtn" onclick="showTab('audit',this)">🔍<span>Audit</span></button>
   <button class="nbtn" onclick="showTab('train',this)">🧠<span>สอน AI</span></button>
   <button class="nbtn" onclick="showTab('products',this)">👖<span>สินค้า</span></button>
 </nav>
@@ -150,6 +162,43 @@ function showTab(name, el){
   document.querySelectorAll('.nbtn').forEach(b=>b.classList.remove('active'));
   if(el) el.classList.add('active');
   if(name==='products') loadProducts();
+  if(name==='audit') loadMyOrderAudit();
+}
+async function loadMyOrderAudit(){
+  const box = document.getElementById('auditSummary');
+  try {
+    const r = await fetch(`${BASE}/api/myorder-audit/latest`);
+    const d = await r.json();
+    if(d.empty){ box.innerHTML = '<div class="sub">ยังไม่มีข้อมูลซิงก์ — เปิดหน้า MyOrder บน Chrome ที่ติดตั้ง Extension หรืออัปโหลด Excel ด้านบนได้เลย</div>'; return; }
+    const c = d.counts || {};
+    box.innerHTML = `
+      <div class="grid" style="margin-bottom:10px;">
+        <div class="card"><div class="lbl">🚨 ขายแล้วลืมเปิดบิล</div><div class="val ${c.missing_in_myorder>0?'bad':'good'}">${c.missing_in_myorder||0}</div><div class="note">เพจ ${d.total_page_orders||0} vs MyOrder ${d.total_myorder_orders||0}</div></div>
+        <div class="card"><div class="lbl">🚨 ค้างส่ง/ไร้เลขพัสดุ</div><div class="val ${c.not_shipped>0?'bad':'good'}">${c.not_shipped||0}</div><div class="note">ค้าง >24 ชม.</div></div>
+        <div class="card"><div class="lbl">🚨 ยอด/โอน-COD เพี้ยน</div><div class="val ${c.mismatches>0?'bad':'good'}">${c.mismatches||0}</div><div class="note">ต้องรีเช็กทันที</div></div>
+        <div class="card"><div class="lbl">📦 ตีกลับ / ค้างจ่าย</div><div class="val ${c.returned>0?'bad':'good'}">${c.returned||0} / ${c.unpaid||0}</div><div class="note">เช็กของกลับสต็อก</div></div>
+      </div>
+      ${(d.missing_in_myorder||[]).map(m=>`<div class="list-card"><div class="row-between"><b>🚨 ตกหล่น: ${m.customer_name}</b><span class="badge bleed">฿${fmt(m.amount)}</span></div><div style="font-size:12px;color:#4b5563;margin-top:3px;">เบอร์ ${m.phone||'-'} • วันที่ ${m.order_date} (${m.payment_method})</div></div>`).join('')}
+      ${(d.mismatches||[]).map(m=>`<div class="list-card"><div class="row-between"><b>⚠️ ยอดไม่ตรง: ${m.customer_name}</b><span class="badge bleed">เพจ ฿${fmt(m.page_amount)} vs MO ฿${fmt(m.myorder_amount)}</span></div><div style="font-size:12px;color:#4b5563;margin-top:3px;">#${m.order_no} • ${m.phone} • เพจ:${m.page_pay} / MO:${m.myorder_pay}</div></div>`).join('')}
+      ${(d.not_shipped||[]).map(m=>`<div class="list-card"><div class="row-between"><b>📦 ยังไม่ส่งจริง: ${m.customer_name}</b><span class="badge bleed">${m.parcel_status||'ไร้เลขพัสดุ'}</span></div><div style="font-size:12px;color:#4b5563;margin-top:3px;">#${m.order_no} • ${m.tracking_no||'-'} • ${m.order_date}</div></div>`).join('')}
+      ${(d.returned||[]).map(m=>`<div class="list-card"><div class="row-between"><b>↩️ ตีกลับ: ${m.customer_name}</b><span class="badge bleed">${m.parcel_status}</span></div><div style="font-size:12px;color:#4b5563;margin-top:3px;">#${m.order_no} • ${m.tracking_no||'-'} • เช็กของกลับเข้าสต็อก!</div></div>`).join('')}
+    `;
+  } catch(e){ box.innerHTML = `<div class="sub">โหลดไม่สำเร็จ (${e.message})</div>`; }
+}
+async function uploadMyOrderExcel(){
+  const inp = document.getElementById('moFile');
+  if(!inp.files.length){ alert('กรุณาเลือกไฟล์ Excel/CSV ที่ Export จาก MyOrder'); return; }
+  const btn = document.getElementById('btnMoUpload');
+  btn.disabled = true; btn.textContent = 'กำลัง Audit ออเดอร์ต่อออเดอร์...';
+  try {
+    const fd = new FormData();
+    fd.append('file', inp.files[0]);
+    const r = await fetch(`${BASE}/api/myorder-audit-upload`, {method:'POST', body:fd});
+    if(!r.ok) throw new Error('HTTP '+r.status);
+    await loadMyOrderAudit();
+    alert('Audit เสร็จแล้ว! หากพบตกหล่นส่งแจ้งเตือนเข้า Telegram ให้ด้วยครับ');
+  } catch(e){ alert('อัปโหลดไม่สำเร็จ: '+e.message); }
+  finally { btn.disabled = false; btn.textContent = '📤 อัปโหลด Excel จาก MyOrder เพื่อ Audit ทันที'; }
 }
 function setDays(d){
   curDays = d;

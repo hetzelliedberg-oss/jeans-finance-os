@@ -194,6 +194,36 @@ def init_db() -> None:
                 note TEXT,
                 created_at TEXT NOT NULL
             );
+
+            CREATE TABLE IF NOT EXISTS myorder_sync (
+                order_no TEXT PRIMARY KEY,
+                customer_name TEXT,
+                phone TEXT,
+                tracking_no TEXT,
+                parcel_status TEXT,
+                amount INTEGER DEFAULT 0,
+                payment_method TEXT,
+                payment_status TEXT,
+                order_date TEXT,
+                raw_date TEXT,
+                synced_at TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS myorder_audit_runs (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                date_from TEXT,
+                date_to TEXT,
+                total_page_orders INTEGER DEFAULT 0,
+                total_myorder_orders INTEGER DEFAULT 0,
+                matched_count INTEGER DEFAULT 0,
+                missing_in_myorder_count INTEGER DEFAULT 0,
+                not_shipped_count INTEGER DEFAULT 0,
+                mismatch_count INTEGER DEFAULT 0,
+                returned_count INTEGER DEFAULT 0,
+                unpaid_count INTEGER DEFAULT 0,
+                report_json TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            );
             """
         )
 

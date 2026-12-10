@@ -1,0 +1,21 @@
+{
+  "manifest_version": 3,
+  "name": "Jeans Around — MyOrder Auto-Audit Sync",
+  "version": "1.0.0",
+  "description": "Auto-syncs MyOrder orders to Jeans Around gma9 for 100% Order-by-Order Cross-Audit & Telegram alerts.",
+  "permissions": ["alarms", "storage"],
+  "host_permissions": [
+    "https://myorder.ai/*",
+    "https://jeans-finance-os-gma9.onrender.com/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": ["https://myorder.ai/*"],
+      "js": ["content.js"],
+      "run_at": "document_idle"
+    }
+  ]
+}
