@@ -95,12 +95,22 @@
     return false;
   }
 
+  async function waitForTableRows(maxWaitMs = 15000) {
+    const start = Date.now();
+    while (Date.now() - start < maxWaitMs) {
+      if (document.querySelectorAll("table tbody tr").length > 0) return true;
+      await sleep(500);
+    }
+    return false;
+  }
+
   async function autoSweepPages(maxPages = 5, sendTelegram = false) {
     if (sweeping) return;
     sweeping = true;
     const badge = ensureBadge();
     let totalSent = 0;
     try {
+      await waitForTableRows(15000);
       for (let p = 1; p <= maxPages; p++) {
         const orders = extractOrdersFromTable();
         if (orders.length) {
