@@ -76,6 +76,28 @@ def backup_db_to_telegram(force: bool = False) -> dict:
     if not force and _last_backup_sig == sig:
         return {"success": True, "skipped": True, "reason": "No changes since last backup", "sig": sig}
 
+    # HARD ANTI-DOWNGRADE GUARD: NEVER overwrite a newer/larger pinned Telegram backup with an older/git DB!
+    if not force:
+        try:
+            api_chk = f"https://api.telegram.org/bot{bot_token}"
+            chat_res = requests.get(f"{api_chk}/getChat", params={"chat_id": BACKUP_CHAT_ID}, timeout=10).json()
+            pm = (chat_res.get("result") or {}).get("pinned_message") or {}
+            cap = pm.get("caption") or ""
+            import re as _re
+            m_ord = _re.search(r"ord=(\d+)", cap)
+            m_max = _re.search(r"max=(\d{4}-\d{2}-\d{2})", cap)
+            m_tg = _re.search(r"tg=(\d)", cap)
+            if m_ord and m_max:
+                p_ord, p_max, p_tg = int(m_ord.group(1)), m_max.group(1), int(m_tg.group(1)) if m_tg else 0
+                if sig[0] < p_ord or sig[1] < p_max or (p_tg == 1 and sig[2] == 0):
+                    return {
+                        "success": False,
+                        "blocked": True,
+                        "reason": f"Anti-downgrade guard blocked overwriting pinned backup (pinned ord={p_ord} max={p_max} tg={p_tg} vs local ord={sig[0]} max={sig[1]} tg={sig[2]})",
+                    }
+        except Exception:
+            pass
+
     tmp_db = None
     tmp_gz = None
     try:
