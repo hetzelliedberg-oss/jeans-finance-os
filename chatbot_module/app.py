@@ -1486,48 +1486,52 @@ async def mobile_dashboard_page():
 
 @app.get("/api/mobile-summary")
 async def api_mobile_summary(days: int = 7):
-    """100% real fact metrics from live SQLite tables (conversations, orders, grill_logs, messages)."""
+    """100% real fact metrics from live SQLite tables (chatbot.db + finance_hub.db)."""
+    import sqlite3
     from db import get_conn
     days = max(1, min(int(days or 7), 90))
     bkk_now = datetime.now(BKK_TZ)
     if days == 1:
         since_dt = bkk_now.replace(hour=0, minute=0, second=0, microsecond=0)
+        prev_since_dt = since_dt - timedelta(days=1)
     else:
-        since_dt = bkk_now - timedelta(days=days)
-    since_iso = since_dt.astimezone(timezone.utc).isoformat()
+        since_dt = (bkk_now - timedelta(days=days - 1)).replace(hour=0, minute=0, second=0, microsecond=0)
+        prev_since_dt = since_dt - timedelta(days=days)
+    since_bkk_iso = since_dt.isoformat()
     since_bkk_date = since_dt.strftime("%Y-%m-%d")
+    prev_bkk_date = prev_since_dt.strftime("%Y-%m-%d")
 
     with get_conn() as conn:
         leads = conn.execute(
             "SELECT COUNT(*) FROM conversations WHERE last_customer_msg_at >= ?",
-            (since_iso,),
+            (since_bkk_iso,),
         ).fetchone()[0]
         won_convs = conn.execute(
             "SELECT COUNT(*) FROM conversations WHERE status = 'WON' AND updated_at >= ?",
-            (since_iso,),
+            (since_bkk_iso,),
         ).fetchone()[0]
         ord_row = conn.execute(
             "SELECT COUNT(*), COALESCE(SUM(amount), 0) FROM orders WHERE created_at >= ? OR created_at >= ?",
-            (since_iso, since_bkk_date),
+            (since_bkk_iso, since_bkk_date),
         ).fetchone()
-        orders_cnt = int(ord_row[0] or 0)
-        orders_sales = int(ord_row[1] or 0)
-        pending_transfer = conn.execute(
+        cb_orders_cnt = int(ord_row[0] or 0)
+        cb_orders_sales = int(ord_row[1] or 0)
+        cb_transfer = conn.execute(
             "SELECT COUNT(*) FROM orders WHERE payment_method = 'โอน' AND (created_at >= ? OR created_at >= ?)",
-            (since_iso, since_bkk_date),
+            (since_bkk_iso, since_bkk_date),
         ).fetchone()[0]
         ai_msgs = conn.execute(
             "SELECT COUNT(*) FROM messages WHERE sender_role = 'bot' AND created_at >= ?",
-            (since_iso,),
+            (since_bkk_iso,),
         ).fetchone()[0]
         handoffs = conn.execute(
             "SELECT COUNT(*) FROM grill_logs WHERE decision IN ('HANDOFF_ESCALATE', 'HANDOFF_IMAGE') AND created_at >= ?",
-            (since_iso,),
+            (since_bkk_iso,),
         ).fetchone()[0]
-        recent_orders = [
+        cb_recent_orders = [
             dict(r)
             for r in conn.execute(
-                "SELECT id, customer_name, items, amount, payment_method, phone, created_at FROM orders ORDER BY id DESC LIMIT 20"
+                "SELECT id, COALESCE(NULLIF(recipient_name,''), fb_name, '-') AS customer_name, items, amount, payment_method, phone, created_at FROM orders ORDER BY id DESC LIMIT 20"
             ).fetchall()
         ]
         recent_msgs = [
@@ -1536,19 +1540,86 @@ async def api_mobile_summary(days: int = 7):
                 "SELECT psid, customer_name, branch, status, last_customer_msg_at, last_bot_msg_at FROM conversations ORDER BY updated_at DESC LIMIT 20"
             ).fetchall()
         ]
-    eff_orders = max(orders_cnt, won_convs)
-    win_rate = round((eff_orders / leads * 100.0), 1) if leads > 0 else 0.0
+
+    # Merge persistent real online orders from finance_hub.db (survives Render restarts)
+    fin_orders_cnt = 0
+    fin_orders_sales = 0
+    fin_prev_sales = 0
+    fin_transfer = 0
+    fin_recent_orders = []
+    for fin_path in (
+        os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data", "finance_hub.db"),
+        "/opt/render/project/src/data/finance_hub.db",
+    ):
+        if os.path.exists(fin_path):
+            try:
+                fconn = sqlite3.connect(fin_path, timeout=5.0)
+                fconn.row_factory = sqlite3.Row
+                frow = fconn.execute(
+                    "SELECT COUNT(*), COALESCE(SUM(total_sales), 0) FROM orders WHERE source_channel = 'online' AND order_date >= ?",
+                    (since_bkk_date,),
+                ).fetchone()
+                fin_orders_cnt = int(frow[0] or 0)
+                fin_orders_sales = int(round(float(frow[1] or 0)))
+                fprev = fconn.execute(
+                    "SELECT COALESCE(SUM(total_sales), 0) FROM orders WHERE source_channel = 'online' AND order_date >= ? AND order_date < ?",
+                    (prev_bkk_date, since_bkk_date),
+                ).fetchone()
+                fin_prev_sales = int(round(float(fprev[0] or 0)))
+                fin_transfer = int(
+                    fconn.execute(
+                        "SELECT COUNT(*) FROM orders WHERE source_channel = 'online' AND payment_method = 'โอน' AND order_date >= ?",
+                        (since_bkk_date,),
+                    ).fetchone()[0]
+                    or 0
+                )
+                for r in fconn.execute(
+                    "SELECT id, COALESCE(NULLIF(customer_name,''), sender_name, '-') AS customer_name, total_sales AS amount, payment_method, phone, order_time AS created_at, raw_text FROM orders WHERE source_channel = 'online' ORDER BY order_date DESC, id DESC LIMIT 20"
+                ).fetchall():
+                    item_line = ""
+                    for ln in (r["raw_text"] or "").splitlines():
+                        if "จำนวน" in ln or "รหัส" in ln or "AR" in ln or "XRP" in ln or "XP" in ln:
+                            item_line = ln.strip()[:80]
+                            break
+                    fin_recent_orders.append(
+                        {
+                            "id": r["id"],
+                            "customer_name": r["customer_name"],
+                            "items": item_line or f"ออเดอร์ออนไลน์ ({r['payment_method'] or '-'})",
+                            "amount": int(round(float(r["amount"] or 0))),
+                            "payment_method": r["payment_method"] or "-",
+                            "phone": r["phone"] or "-",
+                            "created_at": r["created_at"] or "",
+                        }
+                    )
+                fconn.close()
+                break
+            except Exception as e:
+                logger.warning("finance_hub.db mobile-summary read error: %s", e)
+
+    eff_orders = max(fin_orders_cnt, cb_orders_cnt, won_convs)
+    eff_sales = max(fin_orders_sales, cb_orders_sales)
+    eff_transfer = max(fin_transfer, cb_transfer)
+    recent_orders = cb_recent_orders if cb_recent_orders else fin_recent_orders
+    if leads > 0 and eff_orders <= leads:
+        win_rate = round((eff_orders / leads * 100.0), 1)
+    elif leads > 0 and won_convs > 0:
+        win_rate = round(min(100.0, won_convs / leads * 100.0), 1)
+    else:
+        win_rate = 0.0
+    growth_pct = round(((eff_sales - fin_prev_sales) / fin_prev_sales * 100.0), 1) if fin_prev_sales > 0 else None
     return {
         "ok": True,
         "days": days,
         "ai_active": get_bool_setting("auto_pilot_enabled", False) and not get_bool_setting("dry_run_mode", True),
         "leads_count": leads,
         "orders_count": eff_orders,
-        "orders_sales": orders_sales,
+        "orders_sales": eff_sales,
+        "growth_pct": growth_pct,
         "win_rate_pct": win_rate,
         "ai_messages_count": ai_msgs,
         "handoff_count": handoffs,
-        "pending_transfer_count": pending_transfer,
+        "pending_transfer_count": eff_transfer,
         "recent_orders": recent_orders,
         "recent_conversations": recent_msgs,
     }

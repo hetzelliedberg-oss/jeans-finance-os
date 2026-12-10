@@ -108,26 +108,38 @@ function setDays(d){
   loadSummary();
 }
 async function loadSummary(){
-  const r = await fetch(`${BASE}/api/mobile-summary?days=${curDays}`);
-  const d = await r.json();
-  const label = curDays===1 ? 'วันนี้' : `${curDays} วันล่าสุด`;
-  document.getElementById('aiDot').className = d.ai_active ? 'dot' : 'dot off';
-  document.getElementById('aiText').textContent = d.ai_active ? 'AI กำลังตอบลูกค้า' : 'AI หยุดชั่วคราว';
-  document.getElementById('headline').textContent = `${label} แอดพาลูกค้ามา ${fmt(d.leads_count)} คน ปิดเป็นออเดอร์ได้ ${fmt(d.orders_count)} ออเดอร์ ยอด ฿${fmt(d.orders_sales)}`;
-  document.getElementById('lblSales').textContent = `ยอดขาย ${label}`;
-  document.getElementById('lblOrd').textContent = `ออเดอร์ ${label}`;
-  document.getElementById('valSales').textContent = `฿${fmt(d.orders_sales)}`;
-  document.getElementById('valWinRate').textContent = `Win Rate ${d.win_rate_pct}%`;
-  document.getElementById('valOrd').textContent = fmt(d.orders_count);
-  document.getElementById('valPending').textContent = `${fmt(d.pending_transfer_count)} รายการโอน`;
-  document.getElementById('valAiMsg').textContent = fmt(d.ai_messages_count);
-  document.getElementById('valHandoff').textContent = fmt(d.handoff_count);
-  document.getElementById('ordersList').innerHTML = (d.recent_orders||[]).map(o=>`
-    <div class="list-card"><div class="row-between"><b>${o.customer_name||'-'}</b><span class="badge won">฿${fmt(o.amount)} (${o.payment_method||'-'})</span></div>
-    <div style="font-size:13px;color:#4b5563;margin-top:4px;">${o.items||'-'} • ${o.phone||'-'}</div></div>`).join('') || '<div class="sub">ยังไม่มีออเดอร์</div>';
-  document.getElementById('msgsList').innerHTML = (d.recent_conversations||[]).map(c=>`
-    <div class="list-card"><div class="row-between"><b>${c.customer_name||c.psid}</b><span class="badge ${c.status==='WON'?'won':''}">${c.status}</span></div>
-    <div style="font-size:12px;color:#6b7280;margin-top:4px;">${c.branch||'ONLINE'} • ล่าสุด ${(c.last_customer_msg_at||'').slice(5,16).replace('T',' ')}</div></div>`).join('');
+  try {
+    const r = await fetch(`${BASE}/api/mobile-summary?days=${curDays}`);
+    if(!r.ok) throw new Error(`HTTP ${r.status}`);
+    const d = await r.json();
+    const label = curDays===1 ? 'วันนี้' : `${curDays} วันล่าสุด`;
+    document.getElementById('aiDot').className = d.ai_active ? 'dot' : 'dot off';
+    document.getElementById('aiText').textContent = d.ai_active ? 'AI กำลังตอบลูกค้า' : 'AI หยุดชั่วคราว';
+    document.getElementById('headline').textContent = `${label} แอดพาลูกค้ามา ${fmt(d.leads_count)} คน ปิดเป็นออเดอร์ได้ ${fmt(d.orders_count)} ออเดอร์ ยอด ฿${fmt(d.orders_sales)}`;
+    document.getElementById('lblSales').textContent = `ยอดขาย ${label}`;
+    document.getElementById('lblOrd').textContent = `ออเดอร์ ${label}`;
+    document.getElementById('valSales').textContent = `฿${fmt(d.orders_sales)}`;
+    const wrEl = document.getElementById('valWinRate');
+    if (d.growth_pct !== null && d.growth_pct !== undefined) {
+      const sign = d.growth_pct >= 0 ? '+' : '';
+      wrEl.textContent = `${sign}${d.growth_pct}% จาก ${curDays===1?'เมื่อวาน':curDays+' วันก่อน'} • Win ${d.win_rate_pct}%`;
+      wrEl.style.color = d.growth_pct >= 0 ? '#16a34a' : '#dc2626';
+    } else {
+      wrEl.textContent = `Win Rate ${d.win_rate_pct}%`;
+    }
+    document.getElementById('valOrd').textContent = fmt(d.orders_count);
+    document.getElementById('valPending').textContent = `${fmt(d.pending_transfer_count)} รายการโอน`;
+    document.getElementById('valAiMsg').textContent = fmt(d.ai_messages_count);
+    document.getElementById('valHandoff').textContent = fmt(d.handoff_count);
+    document.getElementById('ordersList').innerHTML = (d.recent_orders||[]).map(o=>`
+      <div class="list-card"><div class="row-between"><b>${o.customer_name||'-'}</b><span class="badge won">฿${fmt(o.amount)} (${o.payment_method||'-'})</span></div>
+      <div style="font-size:13px;color:#4b5563;margin-top:4px;">${o.items||'-'} • ${o.phone||'-'}</div></div>`).join('') || '<div class="sub">ยังไม่มีออเดอร์</div>';
+    document.getElementById('msgsList').innerHTML = (d.recent_conversations||[]).map(c=>`
+      <div class="list-card"><div class="row-between"><b>${c.customer_name||c.psid}</b><span class="badge ${c.status==='WON'?'won':''}">${c.status}</span></div>
+      <div style="font-size:12px;color:#6b7280;margin-top:4px;">${c.branch||'ONLINE'} • ล่าสุด ${(c.last_customer_msg_at||'').slice(5,16).replace('T',' ')}</div></div>`).join('') || '<div class="sub">ยังไม่มีแชทล่าสุด</div>';
+  } catch (err) {
+    document.getElementById('headline').textContent = `โหลดข้อมูลไม่สำเร็จ (${err.message}) — กดรีเฟรชใหม่อีกครั้ง`;
+  }
 }
 async function loadProducts(){
   const r = await fetch(`${BASE}/api/products`);
