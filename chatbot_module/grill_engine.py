@@ -649,7 +649,7 @@ def grill_conversation(
                 "intent": intent,
                 "already_covered": covered,
             }
-    if last_cust_text.startswith("[IMAGE:"):
+    if last_cust_text.startswith("[IMAGE:") and not is_followup:
         return {
             "decision": "HANDOFF_IMAGE",
             "reason": "Customer sent photo (possible payment slip / address screenshot / product photo) -> Analyze or escalate to admin",
