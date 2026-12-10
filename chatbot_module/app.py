@@ -2006,3 +2006,38 @@ async def api_myorder_audit_latest():
     rep = get_latest_myorder_audit()
     return rep or {"ok": True, "empty": True, "counts": {}}
 
+
+@app.get("/api/myorder-audit/range")
+async def api_myorder_audit_range(date_from: str = "2026-11-01", date_to: str = "2026-12-10"):
+    from myorder_audit import run_myorder_range_audit
+    return await asyncio.to_thread(run_myorder_range_audit, date_from, date_to)
+
+
+_MYORDER_PENDING_CMD: Dict[str, Any] = {}
+
+
+class MyOrderCommandPayload(BaseModel):
+    cmd: str = "FULL_SWEEP"
+    max_pages: int = 12
+    send_telegram: bool = True
+
+
+@app.post("/api/myorder-command")
+async def api_myorder_set_command(req: MyOrderCommandPayload):
+    global _MYORDER_PENDING_CMD
+    _MYORDER_PENDING_CMD = {
+        "id": str(int(time.time() * 1000)),
+        "cmd": req.cmd,
+        "max_pages": max(1, min(int(req.max_pages or 12), 50)),
+        "send_telegram": bool(req.send_telegram),
+    }
+    return {"ok": True, "queued": _MYORDER_PENDING_CMD}
+
+
+@app.get("/api/myorder-command")
+async def api_myorder_poll_command():
+    global _MYORDER_PENDING_CMD
+    cmd = _MYORDER_PENDING_CMD
+    _MYORDER_PENDING_CMD = {}
+    return {"ok": True, "command": cmd or None}
+

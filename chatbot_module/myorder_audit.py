@@ -359,3 +359,115 @@ def get_latest_myorder_audit() -> Optional[Dict[str, Any]]:
             return json.loads(row["report_json"])
         except Exception:
             return None
+
+
+def run_myorder_range_audit(date_from: str, date_to: str) -> Dict[str, Any]:
+    """Day-by-day + Order-by-Order Forensic Cross-Audit across any date range (e.g. 2026-11-01 to 2026-12-10)."""
+    with get_conn() as conn:
+        _ensure_myorder_tables(conn)
+        my_rows = [
+            dict(r)
+            for r in conn.execute(
+                "SELECT * FROM myorder_sync WHERE order_date >= ? AND order_date <= ? ORDER BY order_date DESC, order_no DESC",
+                (date_from, date_to),
+            ).fetchall()
+        ]
+        min_max = conn.execute("SELECT MIN(order_date), MAX(order_date), COUNT(*) FROM myorder_sync").fetchone()
+
+    page_rows: List[Dict[str, Any]] = []
+    for fin_path in (
+        os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data", "finance_hub.db"),
+        "/opt/render/project/src/data/finance_hub.db",
+    ):
+        if os.path.exists(fin_path):
+            try:
+                fconn = sqlite3.connect(fin_path, timeout=5.0)
+                fconn.row_factory = sqlite3.Row
+                for r in fconn.execute(
+                    """
+                    SELECT id, order_date, customer_name, phone, total_sales, payment_method, sender_name, raw_text
+                    FROM orders
+                    WHERE source_channel = 'online' AND order_date >= ? AND order_date <= ?
+                    ORDER BY order_date DESC, id DESC
+                    """,
+                    (date_from, date_to),
+                ).fetchall():
+                    ph = _norm_phone(r["phone"] or "")
+                    if not ph:
+                        m_p = re.search(r"0[689]\d[\-\s]?\d{3}[\-\s]?\d{4}", r["raw_text"] or "")
+                        if m_p:
+                            ph = _norm_phone(m_p.group(0))
+                    page_rows.append(
+                        {
+                            "id": r["id"],
+                            "order_date": r["order_date"],
+                            "customer_name": r["customer_name"] or r["sender_name"] or "-",
+                            "phone": ph,
+                            "amount": int(round(float(r["total_sales"] or 0))),
+                            "payment_method": _norm_payment(r["payment_method"] or ""),
+                        }
+                    )
+                fconn.close()
+                break
+            except Exception:
+                pass
+
+    my_by_phone: Dict[str, List[Dict[str, Any]]] = {}
+    for m in my_rows:
+        if m["phone"]:
+            my_by_phone.setdefault(m["phone"], []).append(m)
+
+    daily: Dict[str, Dict[str, Any]] = {}
+    missing_list: List[Dict[str, Any]] = []
+    mismatch_list: List[Dict[str, Any]] = []
+    matched = 0
+    missing_baht = 0
+
+    for p in page_rows:
+        dt = p["order_date"]
+        drec = daily.setdefault(dt, {"date": dt, "tg_orders": 0, "tg_sales": 0, "my_orders": 0, "matched": 0, "missing": 0, "missing_sales": 0, "mismatches": 0})
+        drec["tg_orders"] += 1
+        drec["tg_sales"] += p["amount"]
+        cands = my_by_phone.get(p["phone"], []) if p["phone"] else []
+        if not cands:
+            drec["missing"] += 1
+            drec["missing_sales"] += p["amount"]
+            missing_baht += p["amount"]
+            missing_list.append(p)
+        else:
+            matched += 1
+            drec["matched"] += 1
+            best = cands[0]
+            if best["amount"] >= 100 and abs(best["amount"] - p["amount"]) >= 20:
+                drec["mismatches"] += 1
+                mismatch_list.append({
+                    "order_date": dt,
+                    "order_no": best["order_no"],
+                    "customer_name": best["customer_name"],
+                    "phone": p["phone"],
+                    "tg_amount": p["amount"],
+                    "my_amount": best["amount"],
+                    "diff": best["amount"] - p["amount"],
+                })
+
+    for m in my_rows:
+        dt = m["order_date"]
+        drec = daily.setdefault(dt, {"date": dt, "tg_orders": 0, "tg_sales": 0, "my_orders": 0, "matched": 0, "missing": 0, "missing_sales": 0, "mismatches": 0})
+        drec["my_orders"] += 1
+
+    return {
+        "ok": True,
+        "date_from": date_from,
+        "date_to": date_to,
+        "myorder_db_coverage": {"min_date": min_max[0], "max_date": min_max[1], "total_synced": min_max[2]},
+        "total_tg_orders": len(page_rows),
+        "total_tg_sales": sum(p["amount"] for p in page_rows),
+        "total_myorder_orders": len(my_rows),
+        "matched_count": matched,
+        "missing_count": len(missing_list),
+        "missing_sales": missing_baht,
+        "mismatch_count": len(mismatch_list),
+        "daily_breakdown": sorted(daily.values(), key=lambda x: x["date"], reverse=True),
+        "missing_orders": missing_list[:100],
+        "mismatches": mismatch_list[:50],
+    }
