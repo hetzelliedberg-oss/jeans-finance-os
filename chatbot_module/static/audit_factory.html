@@ -67,6 +67,13 @@
     <div class="kpi"><div class="lbl">ฐานข้อมูล MyOrder ที่ซิงก์แล้ว</div><div class="val" id="kSync">0</div><div class="note" id="kSpan">-</div></div>
   </div>
 
+  <div class="kpis" style="margin-bottom:12px;">
+    <div class="kpi" style="border-color:#dc2626;cursor:pointer;" onclick="selectBucket('myorder_issues')"><div class="lbl">⚠️ ติดปัญหา (MyOrder สด)</div><div class="val bad" id="lIssues">-</div><div class="note" id="lIssuesNote">ค้างส่ง / นำจ่ายไม่สำเร็จ / ไร้เลข</div></div>
+    <div class="kpi" style="border-color:#f59e0b;cursor:pointer;" onclick="selectBucket('returned_or_cancelled')"><div class="lbl">↩️ ตีกลับ / ยกเลิก (MyOrder สด)</div><div class="val bad" id="lRet">-</div><div class="note" id="lRetNote">เช็กของกลับเข้าสต็อก</div></div>
+    <div class="kpi" style="border-color:#10b981;cursor:pointer;" onclick="selectBucket('myorder_paid_in')"><div class="lbl">💰 เงินเข้าแล้ว (MyOrder สด)</div><div class="val good" id="lPaid">-</div><div class="note" id="lPaidNote">โอน 0 • COD 0</div></div>
+    <div class="kpi" style="border-color:#3b82f6;cursor:pointer;" onclick="selectBucket('myorder_delivered')"><div class="lbl">✅ เซ็นรับแล้ว (MyOrder สด)</div><div class="val good" id="lDeliv">-</div><div class="note" id="lDelivNote">โอน 0 • COD 0</div></div>
+  </div>
+
   <div class="buckets" id="bucketTabs"></div>
 
   <div class="panel">
@@ -83,12 +90,15 @@ const BASE = window.location.pathname.startsWith('/chatbot') ? '/chatbot' : '';
 let curDays = 7, curData = null, curBucket = 'paid_not_shipped';
 const BUCKET_META = [
   ['paid_not_shipped', '🚨 โอนแล้วไม่เจอบิลส่ง'],
+  ['cod_not_shipped', '⚠️ COD ตกหล่นไม่เปิดบิล'],
+  ['myorder_issues', '⚠️ ติดปัญหาทั้งหมด (MyOrder)'],
+  ['returned_or_cancelled', '↩️ พัสดุตีกลับ / ยกเลิก'],
+  ['myorder_paid_in', '💰 เงินเข้าแล้ว (MyOrder)'],
+  ['myorder_delivered', '✅ เซ็นรับแล้ว (โอน+COD)'],
   ['stuck_printed', '🔥 พิมพ์แล้วค้างส่ง >24ชม.'],
   ['real_underpaid', '💸 ยอด MyOrder ขาดจริง'],
   ['cod_unpaid_overdue', '⏳ COD ค้างจ่าย >4วัน'],
-  ['cod_not_shipped', '⚠️ COD ตกหล่นไม่เปิดบิล'],
   ['no_tracking_ghost', '👻 เปิดบิลไร้เลขพัสดุ'],
-  ['returned_or_cancelled', '↩️ พัสดุตีกลับ / ยกเลิก'],
   ['split_shipments', '📦 แยกส่ง 2 กล่อง (ค่าส่ง x2)'],
   ['exact_dups_tg', '🔁 ลงซ้ำ SKU+ยอดเป๊ะ'],
   ['exchange_1baht', '🔄 ส่งเปลี่ยน/ฟรี (1–50฿)'],
@@ -122,7 +132,17 @@ async function loadRange(d){
   }
 
   const moMissing = curData.sync_health === 'MISSING_MYORDER';
-  const moBuckets = new Set(['stuck_printed','real_underpaid','cod_unpaid_overdue','no_tracking_ghost','returned_or_cancelled','split_shipments','exchange_1baht','extra_in_myorder']);
+  const lf = curData.lifecycle || {};
+  document.getElementById('lIssues').textContent = moMissing ? '? รอซิงก์' : `${fmt(lf.issues_count)} บิล`;
+  document.getElementById('lIssuesNote').textContent = moMissing ? 'ยังไม่มีข้อมูล MyOrder ช่วงนี้' : `มูลค่า ฿${fmt(lf.issues_baht)} (คลิกดูรายชื่อ)`;
+  document.getElementById('lRet').textContent = moMissing ? '? รอซิงก์' : `${fmt(lf.returned_count)} บิล`;
+  document.getElementById('lRetNote').textContent = moMissing ? 'ยังไม่มีข้อมูล MyOrder ช่วงนี้' : `มูลค่า ฿${fmt(lf.returned_baht)} (คลิกดูรายชื่อ)`;
+  document.getElementById('lPaid').textContent = moMissing ? '? รอซิงก์' : `฿${fmt(lf.paid_in_baht)}`;
+  document.getElementById('lPaidNote').textContent = moMissing ? 'ยังไม่มีข้อมูล MyOrder ช่วงนี้' : `${fmt(lf.paid_in_count)} บิล (💙 โอน ${lf.paid_in_transfer||0} • 📦 COD ${lf.paid_in_cod||0})`;
+  document.getElementById('lDeliv').textContent = moMissing ? '? รอซิงก์' : `${fmt(lf.delivered_count)} บิล`;
+  document.getElementById('lDelivNote').textContent = moMissing ? 'ยังไม่มีข้อมูล MyOrder ช่วงนี้' : `฿${fmt(lf.delivered_baht)} (💙 โอน ${lf.delivered_transfer||0} • 📦 COD ${lf.delivered_cod||0})`;
+
+  const moBuckets = new Set(['myorder_issues','myorder_paid_in','myorder_delivered','stuck_printed','real_underpaid','cod_unpaid_overdue','no_tracking_ghost','returned_or_cancelled','split_shipments','exchange_1baht','extra_in_myorder']);
   document.getElementById('bucketTabs').innerHTML = BUCKET_META.map(([k, lbl])=>{
     const n = c[k] || 0;
     const isUnverified = moMissing && moBuckets.has(k);

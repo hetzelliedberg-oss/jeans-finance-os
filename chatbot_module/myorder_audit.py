@@ -461,13 +461,17 @@ def run_audit_factory(date_from: str, date_to: str) -> Dict[str, Any]:
                 }
             )
 
-    # Scan MyOrder rows inside [date_from, date_to] for shipping, money collection & EXTRA/EXCHANGE red flags
+    # Scan MyOrder rows inside [date_from, date_to] for shipping, money collection, lifecycle & EXTRA/EXCHANGE red flags
     stuck_printed: List[Dict[str, Any]] = []
     no_tracking_ghost: List[Dict[str, Any]] = []
     cod_unpaid_overdue: List[Dict[str, Any]] = []
     returned_or_cancelled: List[Dict[str, Any]] = []
     extra_in_myorder: List[Dict[str, Any]] = []
     exchange_1baht: List[Dict[str, Any]] = []
+    # 4 Real-Time MyOrder Lifecycle Buckets requested by Owner
+    myorder_issues: List[Dict[str, Any]] = []
+    myorder_paid_in: List[Dict[str, Any]] = []
+    myorder_delivered: List[Dict[str, Any]] = []
     my_in_range = 0
 
     tg_phones_set = {p["phone"] for p in tg_rows if p["phone"]}
@@ -484,6 +488,11 @@ def run_audit_factory(date_from: str, date_to: str) -> Dict[str, Any]:
         )
         drec["my_orders"] += 1
 
+        # Extract HH:MM time from MyOrder raw_date if present
+        m_tm = re.search(r"(\d{2}:\d{2})", str(m.get("raw_date") or ""))
+        if m_tm:
+            m["order_time"] = m_tm.group(1)
+
         ps = m.get("parcel_status") or ""
         pay_st = m.get("payment_status") or ""
         trk = m.get("tracking_no") or ""
@@ -491,12 +500,21 @@ def run_audit_factory(date_from: str, date_to: str) -> Dict[str, Any]:
         md_obj = _parse_date_obj(md_str)
         age_days = (now_dt.date() - md_obj).days if md_obj else 0
 
-        if any(k in ps for k in ("ตีกลับ", "คืนผู้ส่ง", "นำจ่ายไม่สำเร็จ", "ยกเลิก")):
+        if any(k in ps for k in ("ตีกลับ", "คืนผู้ส่ง", "ยกเลิก")):
             returned_or_cancelled.append(m)
+        elif any(k in ps for k in ("ติดปัญหา", "นำจ่ายไม่สำเร็จ", "ไม่สำเร็จ", "ปฏิเสธ", "ติดต่อไม่ได้", "เลื่อน")):
+            myorder_issues.append(m)
         elif not trk and age_days >= 1:
             no_tracking_ghost.append(m)
+            myorder_issues.append(m)
         elif age_days >= 1 and any(k in ps for k in ("พิมพ์ใบส่งของแล้ว", "รอจัดส่ง", "รอรับพัสดุ")):
             stuck_printed.append(m)
+            myorder_issues.append(m)
+
+        if "ชำระเงินแล้ว" in pay_st:
+            myorder_paid_in.append(m)
+        if any(k in ps for k in ("รับพัสดุ", "นำจ่ายสำเร็จ", "จ่ายเงิน COD", "เซ็นรับ", "จัดส่งสำเร็จ")):
+            myorder_delivered.append(m)
 
         if age_days >= 4 and "รอชำระเงิน" in pay_st and m.get("payment_method") == "ปลายทาง":
             cod_unpaid_overdue.append(m)
@@ -543,7 +561,24 @@ def run_audit_factory(date_from: str, date_to: str) -> Dict[str, Any]:
             "fulfillment_pct": fulfillment_pct,
             "urgent_leak_baht": leak_baht,
         },
+        "lifecycle": {
+            "issues_count": len(myorder_issues),
+            "issues_baht": sum(int(x.get("amount") or 0) for x in myorder_issues),
+            "returned_count": len(returned_or_cancelled),
+            "returned_baht": sum(int(x.get("amount") or 0) for x in returned_or_cancelled),
+            "paid_in_count": len(myorder_paid_in),
+            "paid_in_baht": sum(int(x.get("amount") or 0) for x in myorder_paid_in),
+            "paid_in_transfer": sum(1 for x in myorder_paid_in if x.get("payment_method") == "โอน"),
+            "paid_in_cod": sum(1 for x in myorder_paid_in if x.get("payment_method") != "โอน"),
+            "delivered_count": len(myorder_delivered),
+            "delivered_baht": sum(int(x.get("amount") or 0) for x in myorder_delivered),
+            "delivered_transfer": sum(1 for x in myorder_delivered if x.get("payment_method") == "โอน"),
+            "delivered_cod": sum(1 for x in myorder_delivered if x.get("payment_method") != "โอน"),
+        },
         "counts": {
+            "myorder_issues": len(myorder_issues),
+            "myorder_paid_in": len(myorder_paid_in),
+            "myorder_delivered": len(myorder_delivered),
             "paid_not_shipped": len(paid_not_shipped),
             "cod_not_shipped": len(cod_not_shipped),
             "stuck_printed": len(stuck_printed),
@@ -557,6 +592,9 @@ def run_audit_factory(date_from: str, date_to: str) -> Dict[str, Any]:
             "extra_in_myorder": len(extra_in_myorder),
         },
         "buckets": {
+            "myorder_issues": myorder_issues[:80],
+            "myorder_paid_in": myorder_paid_in[:80],
+            "myorder_delivered": myorder_delivered[:80],
             "paid_not_shipped": paid_not_shipped[:60],
             "cod_not_shipped": cod_not_shipped[:80],
             "stuck_printed": stuck_printed[:60],
