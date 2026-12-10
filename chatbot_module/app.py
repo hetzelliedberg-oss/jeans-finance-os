@@ -321,21 +321,78 @@ async def process_customer_turn(psid: str, trigger_type: str = "INSTANT_REPLY") 
             if deep_msgs and len(deep_msgs) > len(messages):
                 brain_messages = list(deep_msgs)
 
-        # Check saved order / previous chat order markers -> inject VIP memory so AI NEVER asks old buyers for address/phone!
+        # Check saved order in chatbot.db AND persistent 12,000+ orders in finance_hub.db -> real VIP memory!
+        prev_ord = None
         try:
-            from db import get_latest_order_by_psid
+            from db import get_latest_order_by_psid, lookup_vip_customer_in_finance_hub
             prev_ord = get_latest_order_by_psid(psid)
+            if not prev_ord or not (prev_ord.get("phone") and prev_ord.get("address")):
+                fin_vip = lookup_vip_customer_in_finance_hub(conv.get("customer_name") or "")
+                if fin_vip:
+                    prev_ord = fin_vip
         except Exception:
             prev_ord = None
+
+        # AI_SOLO VIP ONE-CLICK AUTO-CLOSE: returning VIP confirms "ที่อยู่เดิมเลย" / "ส่งที่เดิม" -> close order SOLO immediately!
+        _vip_confirm_re = r"(ที่อยู่เดิม(?:เลย|ค่ะ|คะ|นะ|ครับ)?|ส่งที่เดิม|ใช้ที่อยู่เดิม|ตามที่อยู่เดิม|ส่งตามเดิม|เหมือนเดิม(?:เลย|ค่ะ|คะ)?)"
+        if (
+            not is_followup
+            and prev_ord
+            and prev_ord.get("phone")
+            and prev_ord.get("address")
+            and re.search(_vip_confirm_re, last_cust_msg or "")
+            and conv.get("status") != "WON"
+        ):
+            synthetic_msgs = list(brain_messages) + [
+                {
+                    "sender_role": "customer",
+                    "text": f"ชื่อ {prev_ord.get('recipient_name') or conv.get('customer_name','ลูกค้า')} ที่อยู่ {prev_ord['address']} เบอร์ {prev_ord['phone']}",
+                    "created_at": utc_now_iso(),
+                }
+            ]
+            order_obj = extract_order_from_messages(
+                psid, conv.get("customer_name", "ลูกค้า"), branch, conv.get("ad_name") or "", synthetic_msgs
+            )
+            order_obj["recipient_name"] = prev_ord.get("recipient_name") or order_obj.get("recipient_name") or conv.get("customer_name", "ลูกค้า")
+            order_obj["phone"] = prev_ord["phone"]
+            order_obj["address"] = prev_ord["address"]
+            dry_run = get_bool_setting("dry_run_mode", True)
+            confirm_bubbles = build_solo_order_confirm_bubbles(order_obj)
+            send_res = await meta_client.send_3enter_sequence(psid, confirm_bubbles, dry_run=dry_run)
+            sent_confirm = bool(not dry_run and send_res.get("ok"))
+            if sent_confirm:
+                now = utc_now_iso()
+                sent_ids = send_res.get("msg_ids") or []
+                for idx, b_text in enumerate(confirm_bubbles):
+                    mid = sent_ids[idx] if idx < len(sent_ids) else f"bot_vip_{psid}_{now}_{idx}"
+                    save_message(mid, psid, "bot", b_text, now)
+            order_id = save_order(order_obj)
+            tg_sent = await send_order_alert(order_obj, solo_confirmed=sent_confirm)
+            if tg_sent:
+                mark_order_telegram_sent(order_id)
+            upsert_conversation({"psid": psid, "branch": branch, "status": "WON", "next_followup_at": None})
+            log_grill(
+                psid,
+                conv.get("customer_name", "ลูกค้า"),
+                trigger_type,
+                "HANDOFF_ORDER",
+                f"AI_SOLO_VIP_CONFIRMED #{order_id} (used saved address from VIP DB) | {order_obj.get('payment_method')} {order_obj.get('amount')}฿",
+                confirm_bubbles if sent_confirm else [],
+            )
+            return {"decision": "HANDOFF_ORDER", "order": order_obj, "bubbles": confirm_bubbles if sent_confirm else []}
+
         has_prev_in_msgs = any(
             any(k in (m.get("text") or "") for k in ("สรุปออเดอร์", "รับออเดอร์ค่ะ", "ที่อยู่ :", "จัดส่งแล้ว", "ชำระเงินแล้ว"))
             for m in brain_messages[:-2]
         )
         if prev_ord or has_prev_in_msgs:
             old_sku_hint = (prev_ord.get("items") if prev_ord else "") or "ไซส์เดิม"
+            saved_addr_hint = ""
+            if prev_ord and prev_ord.get("phone") and prev_ord.get("address"):
+                saved_addr_hint = f" | ชื่อ: {prev_ord.get('recipient_name','')} เบอร์: {prev_ord['phone']} ที่อยู่: {prev_ord['address'][:45]}..."
             vip_note = (
-                f"⭐ ลูกค้าเก่า VIP เคยซื้อกับร้านแล้ว (มีที่อยู่เดิมและเบอร์โทรในระบบแล้ว | เดิม: {old_sku_hint}) — "
-                "ห้ามขอชื่อ-ที่อยู่-เบอร์โทรใหม่เด็ดขาด! ให้ถามว่า 'จัดส่งที่อยู่เดิมเลยไหมคะพี่ รับโอนหรือปลายทางดีคะ' แทน"
+                f"⭐ ลูกค้าเก่า VIP เคยซื้อกับร้านแล้ว (มีที่อยู่เดิมและเบอร์โทรในระบบแล้ว | เดิม: {old_sku_hint}{saved_addr_hint}) — "
+                "ห้ามขอชื่อ-ที่อยู่-เบอร์โทรใหม่เด็ดขาด! ให้ถามปิดการขายทันทีว่า 'จัดส่งที่อยู่เดิมเลยไหมคะพี่ รับโอนหรือปลายทางดีคะ' พร้อมอัพเซล 2 ตัว/เซต"
             )
             ad_post_text = f"{vip_note}\n{ad_post_text}".strip()
 
@@ -371,8 +428,8 @@ async def process_customer_turn(psid: str, trigger_type: str = "INSTANT_REPLY") 
             log_grill(psid, conv.get("customer_name", "ลูกค้า"), trigger_type, "BLOCK", "All follow-up stages exhausted/closed", [])
             return {"decision": "BLOCK", "reason": "Follow-up exhausted / closed"}
 
-        # STRICT ZERO-WRONG-PHOTO POLICY: never auto-send unverified product/branch photos
-        image_urls: List[str] = []
+        # Wire ONLY visually verified permanent Meta attachment_ids (size chart, branch photos, verified product photos)
+        image_urls: List[str] = pick_images_for_reply(brain_messages, intent, branch, ad_post_text, is_followup)
         dry_run = get_bool_setting("dry_run_mode", True)
         send_res = await meta_client.send_3enter_sequence(psid, bubbles, dry_run=dry_run, image_urls=image_urls)
 

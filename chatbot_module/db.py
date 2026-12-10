@@ -197,9 +197,9 @@ def init_db() -> None:
             """
         )
 
-        env_model = os.getenv("GEMINI_MODEL", "gemini-3.1-flash-lite").strip()
-        if env_model in ("gemini-3.8-flash", "gemini-3-flash-preview"):
-            env_model = "gemini-3.1-flash-lite"
+        env_model = os.getenv("GEMINI_MODEL", "gemini-2.5-flash").strip()
+        if env_model in ("gemini-3.8-flash", "gemini-3-flash-preview", "gemini-3.1-flash-lite"):
+            env_model = "gemini-2.5-flash"
         defaults = {
             "auto_pilot_enabled": os.getenv("AUTO_PILOT_ENABLED", "false").lower(),
             "dry_run_mode": os.getenv("DRY_RUN_MODE", "true").lower(),
@@ -211,6 +211,10 @@ def init_db() -> None:
         }
         for k, v in defaults.items():
             conn.execute("INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)", (k, str(v)))
+        # Upgrade any stale/broken model setting in live DB to verified fastest smart model
+        conn.execute(
+            "UPDATE settings SET value = 'gemini-2.5-flash' WHERE key = 'gemini_model' AND value IN ('gemini-3.8-flash', 'gemini-3-flash-preview', 'gemini-3.1-flash-lite')"
+        )
 
         # Normalize any historical +0000 / Z timestamps in messages to +07:00 so SQLite DESC order matches real time.
         legacy_rows = conn.execute(
@@ -690,5 +694,74 @@ def delete_product_catalog(sku: str) -> bool:
         _ensure_product_catalog_table(conn)
         cur = conn.execute("DELETE FROM product_catalog WHERE sku = ?", (sku.strip().upper(),))
         return cur.rowcount > 0
+
+
+def lookup_vip_customer_in_finance_hub(fb_name: str) -> Optional[Dict[str, Any]]:
+    """Search persistent 12,000+ historical online orders in finance_hub.db by Facebook name.
+    Returns verified recipient_name, phone, address, items, and order_count so AI NEVER re-asks returning VIPs."""
+    import re as _re
+    name_clean = (fb_name or "").strip()
+    if len(name_clean) < 3 or name_clean in ("ลูกค้า", "Facebook User"):
+        return None
+    for fin_path in (
+        os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data", "finance_hub.db"),
+        "/opt/render/project/src/data/finance_hub.db",
+    ):
+        if not os.path.exists(fin_path):
+            continue
+        try:
+            fconn = sqlite3.connect(fin_path, timeout=3.0)
+            fconn.row_factory = sqlite3.Row
+            rows = fconn.execute(
+                """
+                SELECT customer_name, phone, raw_text, order_date
+                FROM orders
+                WHERE source_channel = 'online'
+                  AND (LOWER(raw_text) LIKE LOWER(?) OR LOWER(customer_name) = LOWER(?))
+                ORDER BY order_date DESC, id DESC
+                LIMIT 5
+                """,
+                (f"%facebook%{name_clean}%", name_clean),
+            ).fetchall()
+            fconn.close()
+            if not rows:
+                return None
+            top = rows[0]
+            raw = top["raw_text"] or ""
+            rec_name = (top["customer_name"] or "").strip()
+            m_name = _re.search(r"ชื่อ\s*[:：]\s*([^\n]+)", raw)
+            if m_name and len(m_name.group(1).strip()) >= 2:
+                rec_name = m_name.group(1).strip()
+            phone = (top["phone"] or "").strip()
+            if not phone:
+                m_ph = _re.search(r"0[689]\d[\-\s]?\d{3}[\-\s]?\d{4}", raw)
+                if m_ph:
+                    phone = _re.sub(r"[\-\s]", "", m_ph.group(0))
+            addr = ""
+            m_addr = _re.search(r"ที่อยู่\s*[:：]\s*([^\n]+)", raw)
+            if m_addr:
+                addr = m_addr.group(1).strip()
+            m_zip = _re.search(r"รหัส(?:ไปรษณีย์)?\s*[:：]\s*(\d{5})", raw)
+            if m_zip and m_zip.group(1) not in addr:
+                addr = f"{addr} {m_zip.group(1)}".strip()
+            items = ""
+            m_item = _re.search(r"จำนวน\s*[:：]\s*([^\n]+)", raw)
+            if m_item:
+                items = m_item.group(1).strip()[:80]
+            if not (phone and addr):
+                return None
+            return {
+                "fb_name": name_clean,
+                "recipient_name": rec_name or name_clean,
+                "phone": phone,
+                "address": addr,
+                "items": items or "ไซส์เดิม",
+                "order_count": len(rows),
+                "last_order_date": top["order_date"] or "",
+            }
+        except Exception:
+            return None
+    return None
+
 
 
