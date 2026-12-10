@@ -243,7 +243,19 @@ async def process_customer_turn(psid: str, trigger_type: str = "INSTANT_REPLY") 
                 conv.get("ad_name") or "",
                 dry_run,
             )
-            # Customer already sent address/phone/transfer -> stop bot silently in THIS chat only & let human admin step in!
+            order_obj = closed.get("order") or {}
+            confirm_bubbles = closed.get("confirm_bubbles") or []
+            # TRUE AI_SOLO ORDER CLOSER: send verified confirmation card automatically when real phone + address were extracted!
+            sent_confirm = False
+            has_real_contact = bool(order_obj.get("phone") and order_obj.get("address") and len(str(order_obj.get("address"))) >= 10)
+            if confirm_bubbles and has_real_contact:
+                send_res = await meta_client.send_3enter_sequence(psid, confirm_bubbles, dry_run=dry_run)
+                if not dry_run and send_res.get("ok"):
+                    sent_confirm = True
+                    now_c = utc_now_iso()
+                    sids = send_res.get("msg_ids") or []
+                    for idx, b_text in enumerate(confirm_bubbles):
+                        save_message(sids[idx] if idx < len(sids) else f"bot_ord_{psid}_{now_c}_{idx}", psid, "bot", b_text, now_c)
             upsert_conversation(
                 {
                     "psid": psid,
@@ -253,15 +265,16 @@ async def process_customer_turn(psid: str, trigger_type: str = "INSTANT_REPLY") 
                     "next_followup_at": None,
                 }
             )
+            mode_tag = "AI_SOLO_CONFIRMED" if sent_confirm else "Silent handoff to human admin"
             log_grill(
                 psid,
                 conv.get("customer_name", "ลูกค้า"),
                 trigger_type,
                 "HANDOFF_ORDER",
-                f"{grill['reason']} (Silent handoff to human admin) | Order #{closed['order']['id']} ({closed['order']['items']} {closed['order']['amount']}฿)",
-                [],
+                f"{grill['reason']} ({mode_tag}) | Order #{order_obj.get('id')} ({order_obj.get('items')} {order_obj.get('amount')}฿)",
+                confirm_bubbles if sent_confirm else [],
             )
-            return {"decision": "HANDOFF_ORDER", "order": closed["order"], "bubbles": []}
+            return {"decision": "HANDOFF_ORDER", "order": order_obj, "bubbles": confirm_bubbles if sent_confirm else []}
 
         if decision == "HANDOFF_ESCALATE":
             last_cust_msg = next(
