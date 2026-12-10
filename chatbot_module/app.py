@@ -1770,7 +1770,7 @@ async def api_mobile_summary(days: int = 7):
     recent_orders = cb_recent_orders if cb_recent_orders else fin_recent_orders
     rules = list_learned_patterns()[:12]
     multi_item_pct = round((fin_multi_cnt / eff_orders * 100.0), 1) if eff_orders > 0 else 0.0
-    audits = list_self_audit_logs(limit=10)
+    audits = list_self_audits(limit=10)
 
     return {
         "ok": True,
