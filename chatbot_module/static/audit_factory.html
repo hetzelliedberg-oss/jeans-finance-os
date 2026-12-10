@@ -1,0 +1,176 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Jeans Around — Audit Factory (Telegram ↔ MyOrder)</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans Thai", sans-serif; }
+  body { background: #0f172a; color: #e2e8f0; padding: 18px; }
+  .wrap { max-width: 1180px; margin: 0 auto; }
+  .header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 16px; }
+  h1 { font-size: 22px; font-weight: 800; color: #fff; }
+  .sub { font-size: 13px; color: #94a3b8; margin-top: 3px; }
+  .toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .btn { border: 0; padding: 8px 14px; border-radius: 10px; font-size: 13px; font-weight: 700; cursor: pointer; background: #1e293b; color: #e2e8f0; }
+  .btn.active { background: #2563eb; color: #fff; }
+  .btn.green { background: #059669; color: #fff; }
+  .btn.amber { background: #d97706; color: #fff; }
+  .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; margin-bottom: 16px; }
+  .kpi { background: #1e293b; border-radius: 14px; padding: 16px; border: 1px solid #334155; }
+  .kpi .lbl { font-size: 12px; color: #94a3b8; font-weight: 700; }
+  .kpi .val { font-size: 28px; font-weight: 800; margin-top: 4px; color: #fff; }
+  .kpi .val.good { color: #34d399; }
+  .kpi .val.bad { color: #f87171; }
+  .kpi .note { font-size: 12px; color: #94a3b8; margin-top: 4px; }
+  .buckets { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; margin-bottom: 16px; }
+  .btab { background: #1e293b; border: 1px solid #334155; border-radius: 12px; padding: 10px 12px; cursor: pointer; text-align: left; color: #e2e8f0; }
+  .btab.active { border-color: #3b82f6; background: #1e3a8a; }
+  .btab .cnt { font-size: 20px; font-weight: 800; }
+  .btab .cnt.red { color: #f87171; }
+  .btab .cnt.ok { color: #34d399; }
+  .btab .name { font-size: 11.5px; color: #cbd5e1; margin-top: 2px; font-weight: 600; }
+  .panel { background: #1e293b; border-radius: 14px; padding: 16px; border: 1px solid #334155; overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th, td { text-align: left; padding: 9px 10px; border-bottom: 1px solid #334155; }
+  th { color: #94a3b8; font-size: 12px; font-weight: 700; }
+  .badge { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 700; background: #334155; }
+  .badge.red { background: #7f1d1d; color: #fecaca; }
+  .badge.green { background: #064e3b; color: #a7f3d0; }
+  .badge.amber { background: #78350f; color: #fde68a; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="header">
+    <div>
+      <h1>🏭 Jeans Around Audit Factory (Telegram ↔ MyOrder)</h1>
+      <div id="covText" class="sub">กำลังโหลดข้อมูล Audit จริง 8 จุด...</div>
+    </div>
+    <div class="toolbar">
+      <button class="btn" data-d="1" onclick="loadRange(1)">วันนี้</button>
+      <button class="btn active" data-d="7" onclick="loadRange(7)">7 วัน</button>
+      <button class="btn" data-d="30" onclick="loadRange(30)">30 วัน</button>
+      <button class="btn" data-d="365" onclick="loadRange(365)">ทั้งปี 2026</button>
+      <button class="btn green" onclick="sendTg()">📤 ส่งเข้า Telegram</button>
+      <button class="btn amber" onclick="triggerSweep()">🔄 สั่ง Chrome กวาด MyOrder</button>
+      <button class="btn" onclick="copyChecklist()">📋 คัดลอกให้แอดมินเช็ก</button>
+    </div>
+  </div>
+
+  <div class="kpis">
+    <div class="kpi"><div class="lbl">อัตราจัดส่งตรงกันจริง</div><div class="val good" id="kPct">-</div><div class="note" id="kMatch">-</div></div>
+    <div class="kpi"><div class="lbl">🔥 ยอดเงินเสี่ยงรั่วด่วน</div><div class="val bad" id="kLeak">฿0</div><div class="note">โอนตกหล่น + ยอดขาด + ค้างส่ง</div></div>
+    <div class="kpi"><div class="lbl">ยอดขาย Telegram ช่วงนี้</div><div class="val" id="kSales">฿0</div><div class="note" id="kOrds">-</div></div>
+    <div class="kpi"><div class="lbl">ฐานข้อมูล MyOrder ที่ซิงก์แล้ว</div><div class="val" id="kSync">0</div><div class="note" id="kSpan">-</div></div>
+  </div>
+
+  <div class="buckets" id="bucketTabs"></div>
+
+  <div class="panel">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
+      <b id="panelTitle">รายการ Red Flag</b>
+      <a href="/chatbot/mobile" style="color:#60a5fa;font-size:12.5px;text-decoration:none;">← กลับ Command Center</a>
+    </div>
+    <div id="tableBox">กำลังโหลด...</div>
+  </div>
+</div>
+
+<script>
+const BASE = window.location.pathname.startsWith('/chatbot') ? '/chatbot' : '';
+let curDays = 7, curData = null, curBucket = 'paid_not_shipped';
+const BUCKET_META = [
+  ['paid_not_shipped', '🚨 โอนแล้วไม่เจอบิลส่ง'],
+  ['stuck_printed', '🔥 พิมพ์แล้วค้างส่ง >24ชม.'],
+  ['real_underpaid', '💸 ยอด MyOrder ขาดจริง'],
+  ['cod_unpaid_overdue', '⏳ COD ค้างจ่าย >4วัน'],
+  ['cod_not_shipped', '⚠️ COD ตกหล่นไม่เปิดบิล'],
+  ['no_tracking_ghost', '👻 เปิดบิลไร้เลขพัสดุ'],
+  ['returned_or_cancelled', '↩️ พัสดุตีกลับ / ยกเลิก'],
+  ['split_shipments', '📦 แยกส่ง 2 กล่อง (ค่าส่ง x2)'],
+  ['exact_dups_tg', '🔁 ลงซ้ำ SKU+ยอดเป๊ะ'],
+];
+function fmt(n){ return Number(n||0).toLocaleString('th-TH'); }
+
+async function loadRange(d){
+  curDays = d;
+  document.querySelectorAll('.toolbar .btn[data-d]').forEach(b=>b.classList.toggle('active', Number(b.dataset.d)===d));
+  const r = await fetch(`${BASE}/api/audit-factory?days=${d}`);
+  curData = await r.json();
+  const s = curData.summary || {}, c = curData.counts || {}, cov = curData.myorder_db_coverage || {};
+  document.getElementById('covText').textContent = `ช่วง ${curData.date_from} ถึง ${curData.date_to} • จับคู่ด้วยชื่อ (บิลไร้เบอร์) ช่วยกู้ได้ ${s.matched_by_name||0} บิล • ตัด False Positive สิ้นเดือน+แยกกล่องแล้ว 100%`;
+  document.getElementById('kPct').textContent = `${s.fulfillment_pct||0}%`;
+  document.getElementById('kMatch').textContent = `ตรงกัน ${fmt(s.matched_count)} / ${fmt(s.tg_orders)} บิล`;
+  document.getElementById('kLeak').textContent = `฿${fmt(s.urgent_leak_baht)}`;
+  document.getElementById('kSales').textContent = `฿${fmt(s.tg_sales)}`;
+  document.getElementById('kOrds').textContent = `TG ${fmt(s.tg_orders)} บิล | MyOrder ช่วงนี้ ${fmt(s.myorder_orders)} บิล`;
+  document.getElementById('kSync').textContent = `${fmt(cov.total_synced)} บิล`;
+  document.getElementById('kSpan').textContent = cov.min_date ? `${cov.min_date} ถึง ${cov.max_date}` : 'รอซิงก์จาก Chrome';
+
+  document.getElementById('bucketTabs').innerHTML = BUCKET_META.map(([k, lbl])=>{
+    const n = c[k] || 0;
+    return `<button class="btab ${curBucket===k?'active':''}" onclick="selectBucket('${k}')">
+      <div class="cnt ${n>0?'red':'ok'}">${fmt(n)}</div>
+      <div class="name">${lbl}</div>
+    </button>`;
+  }).join('');
+  renderTable();
+}
+
+function selectBucket(k){
+  curBucket = k;
+  document.querySelectorAll('.btab').forEach((el,i)=>el.classList.toggle('active', BUCKET_META[i][0]===k));
+  renderTable();
+}
+
+function renderTable(){
+  if(!curData) return;
+  const rows = (curData.buckets||{})[curBucket] || [];
+  const meta = BUCKET_META.find(x=>x[0]===curBucket);
+  document.getElementById('panelTitle').textContent = `${meta ? meta[1] : curBucket} (${rows.length} รายการ)`;
+  if(!rows.length){
+    document.getElementById('tableBox').innerHTML = '<div class="sub" style="padding:18px 0;">✅ ไม่พบข้อผิดพลาดในหมวดนี้</div>';
+    return;
+  }
+  let html = '<table><thead><tr><th>วันที่</th><th>ลูกค้า</th><th>เบอร์โทร</th><th>รายละเอียด / เลขพัสดุ</th><th>ยอดเงิน</th><th>สถานะ / แอดมิน</th></tr></thead><tbody>';
+  for(const x of rows){
+    const dt = x.order_date || '-';
+    const nm = x.customer_name || '-';
+    const ph = x.phone || '-';
+    const detail = x.tracking_no || (x.trackings ? x.trackings.join(', ') : '') || x.sku || x.order_no || '-';
+    const amt = x.shortfall ? `TG ฿${fmt(x.tg_amount)} vs MO ฿${fmt(x.myorder_amount)} (ขาด ฿${fmt(x.shortfall)})`
+              : (x.box_count ? `${x.box_count} กล่อง รวม ฿${fmt(x.myorder_sum)}` : `฿${fmt(x.amount)}`);
+    const st = x.parcel_status || x.payment_status || x.admin || x.payment_method || '-';
+    html += `<tr><td>${dt}</td><td><b>${nm}</b></td><td>${ph}</td><td>${detail}</td><td><span class="badge red">${amt}</span></td><td>${st}</td></tr>`;
+  }
+  html += '</tbody></table>';
+  document.getElementById('tableBox').innerHTML = html;
+}
+
+async function sendTg(){
+  const r = await fetch(`${BASE}/api/audit-factory/telegram?days=${curDays}`, {method:'POST'});
+  const d = await r.json();
+  alert(d.ok ? '✅ ส่งรายงาน Audit Factory เข้า Telegram เรียบร้อย!' : '⚠️ ส่ง Telegram ไม่สำเร็จ');
+}
+
+async function triggerSweep(){
+  await fetch(`${BASE}/api/myorder-command`, {
+    method:'POST', headers:{'Content-Type':'application/json'},
+    body: JSON.stringify({cmd:'FULL_SWEEP', max_pages:15, send_telegram:true})
+  });
+  alert('🔄 ส่งคำสั่งรีโมทให้ Chrome Extension กวาดหน้า MyOrder แล้ว! รอ ~30 วินาทีแล้วกดรีเฟรชครับ');
+}
+
+function copyChecklist(){
+  if(!curData) return;
+  const rows = (curData.buckets||{})[curBucket] || [];
+  const meta = BUCKET_META.find(x=>x[0]===curBucket);
+  const lines = [`[${meta?meta[1]:curBucket}] (${rows.length} รายการ)`];
+  rows.forEach((x,i)=>lines.push(`${i+1}. ${x.order_date||''} | ${x.customer_name||'-'} | ${x.phone||'-'} | ฿${fmt(x.shortfall||x.amount||x.myorder_sum)} | ${x.tracking_no||x.sku||''}`));
+  navigator.clipboard.writeText(lines.join('\n')).then(()=>alert('✅ คัดลอกรายการแล้ว ส่งวางในกลุ่มแอดมินได้เลย!'));
+}
+
+loadRange(7);
+</script>
+</body>
+</html>

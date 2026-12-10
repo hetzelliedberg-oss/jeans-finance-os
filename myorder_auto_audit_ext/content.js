@@ -28,8 +28,10 @@
           cname = cells[phoneCellIdx - 1];
         }
       }
-      const statusCell =
-        cells.find((c) => /(พิมพ์ใบส่งของ|จัดส่ง|นำจ่าย|ตีกลับ|ยกเลิก|รอรับ|จ่ายเงิน COD|รับพัสดุ)/.test(c)) || "";
+      const isCancelPage = window.location.pathname.includes("cancel") || document.body.innerText.includes("คำสั่งซื้อถูกยกเลิก");
+      let statusCell =
+        cells.find((c) => /(พิมพ์ใบส่งของ|จัดส่ง|นำจ่าย|ตีกลับ|ยกเลิก|รอรับ|จ่ายเงิน COD|รับพัสดุ|ระหว่างขนส่ง|คืนผู้ส่ง)/.test(c)) || "";
+      if (!statusCell && isCancelPage) statusCell = "ยกเลิก/ตีกลับ";
       const payStatusCell = cells.find((c) => /(ชำระเงินแล้ว|รอชำระเงิน)/.test(c)) || "";
 
       orders.push({

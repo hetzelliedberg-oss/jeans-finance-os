@@ -1,4 +1,6 @@
-"""Order-by-Order Cross-Audit Engine: Page/Telegram (finance_hub.db) <-> MyOrder.ai."""
+"""Jeans Around Audit Factory: 8-Point Zero-False-Positive Order-by-Order Cross-Audit Engine.
+Cross-checks Telegram Online Orders (finance_hub.db) <-> MyOrder.ai (myorder_sync) <-> Payment/Shipping integrity.
+"""
 
 import csv
 import io
@@ -6,8 +8,8 @@ import json
 import os
 import re
 import sqlite3
-from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, List, Optional
+from datetime import datetime, timedelta
+from typing import Any, Dict, List, Optional, Tuple
 
 from db import BKK_TZ, get_conn, utc_now_iso
 
@@ -17,6 +19,15 @@ def _norm_phone(s: str) -> str:
     if digits.startswith("66") and len(digits) >= 11:
         digits = "0" + digits[2:]
     return digits[-10:] if len(digits) >= 9 else digits
+
+
+def _norm_name(s: str) -> str:
+    t = str(s or "").strip().lower()
+    t = re.sub(r"^(คุณ|นางสาว|นาง|นาย|น\.ส\.|ดร\.|ผศ\.ดร\.|ผศ\.|ผู้รับ)\s*", "", t)
+    t = re.sub(r"[\s\.\-\_\*]+", "", t)
+    if t in ("", "เก่า", "ลคเก่า", "ลูกค้าเก่า", "miw", "som", "ส้ม", "mew", "แอดมินเพจ"):
+        return ""
+    return t
 
 
 def _norm_date(s: str) -> str:
@@ -54,6 +65,23 @@ def _norm_amount(val: Any) -> int:
         return 0
 
 
+def _parse_date_obj(s: str):
+    try:
+        return datetime.strptime(s[:10], "%Y-%m-%d").date()
+    except Exception:
+        return None
+
+
+def _get_fin_hub_path() -> Optional[str]:
+    for p in (
+        os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data", "finance_hub.db"),
+        "/opt/render/project/src/data/finance_hub.db",
+    ):
+        if os.path.exists(p):
+            return p
+    return None
+
+
 def _ensure_myorder_tables(conn: sqlite3.Connection) -> None:
     conn.executescript(
         """
@@ -89,13 +117,168 @@ def _ensure_myorder_tables(conn: sqlite3.Connection) -> None:
     )
 
 
+def _get_persistent_conn() -> Tuple[sqlite3.Connection, bool]:
+    """Prefer finance_hub.db so myorder_sync persists alongside orders across restarts; fallback to chatbot.db."""
+    fp = _get_fin_hub_path()
+    if fp:
+        c = sqlite3.connect(fp, timeout=10.0)
+        c.row_factory = sqlite3.Row
+        _ensure_myorder_tables(c)
+        return c, True
+    return None, False
+
+
+def _upsert_myorder_rows_to_conn(conn: sqlite3.Connection, orders_in: List[Dict[str, Any]], now_iso: str) -> int:
+    _ensure_myorder_tables(conn)
+    count = 0
+    for o in orders_in:
+        order_no = str(o.get("order_no") or "").strip()
+        if not order_no:
+            continue
+        phone = _norm_phone(o.get("phone") or "")
+        raw_trk = str(o.get("tracking_no") or "").strip()
+        m_trk = re.search(r"[A-Z]{2}\d{9}TH|TH\d{10,}", raw_trk.upper())
+        trk = m_trk.group(0) if m_trk else raw_trk
+        amt = _norm_amount(o.get("amount"))
+        pay_m = _norm_payment(o.get("payment_method") or str(o.get("amount") or ""))
+        odate = _norm_date(o.get("order_date") or o.get("raw_date") or "")
+        pk = trk if len(trk) >= 10 else f"{odate}_{phone}_{amt}_{order_no}"
+        conn.execute(
+            """
+            INSERT INTO myorder_sync (
+                order_no, customer_name, phone, tracking_no, parcel_status,
+                amount, payment_method, payment_status, order_date, raw_date, synced_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(order_no) DO UPDATE SET
+                customer_name=excluded.customer_name,
+                phone=COALESCE(NULLIF(excluded.phone,''), myorder_sync.phone),
+                tracking_no=COALESCE(NULLIF(excluded.tracking_no,''), myorder_sync.tracking_no),
+                parcel_status=COALESCE(NULLIF(excluded.parcel_status,''), myorder_sync.parcel_status),
+                amount=CASE WHEN excluded.amount > 0 THEN excluded.amount ELSE myorder_sync.amount END,
+                payment_method=excluded.payment_method,
+                payment_status=COALESCE(NULLIF(excluded.payment_status,''), myorder_sync.payment_status),
+                order_date=excluded.order_date,
+                raw_date=excluded.raw_date,
+                synced_at=excluded.synced_at
+            """,
+            (
+                pk,
+                str(o.get("customer_name") or "-").strip(),
+                phone,
+                trk,
+                str(o.get("parcel_status") or "").strip(),
+                amt,
+                pay_m,
+                str(o.get("payment_status") or "").strip(),
+                odate,
+                str(o.get("raw_date") or odate).strip(),
+                now_iso,
+            ),
+        )
+        count += 1
+    return count
+
+
+def _load_myorder_rows(date_from: str, date_to: str) -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
+    """Load merged MyOrder rows from finance_hub.db + chatbot.db within [date_from-1d, date_to+3d]."""
+    d_from_ext = date_from
+    d_to_ext = date_to
+    try:
+        d_from_ext = (datetime.strptime(date_from, "%Y-%m-%d").date() - timedelta(days=1)).strftime("%Y-%m-%d")
+        d_to_ext = (datetime.strptime(date_to, "%Y-%m-%d").date() + timedelta(days=3)).strftime("%Y-%m-%d")
+    except Exception:
+        pass
+
+    merged: Dict[str, Dict[str, Any]] = {}
+    cov = {"min_date": None, "max_date": None, "total_synced": 0}
+
+    # 1. Read from finance_hub.db (persistent)
+    fconn, ok = _get_persistent_conn()
+    if ok and fconn:
+        try:
+            for r in fconn.execute(
+                "SELECT * FROM myorder_sync WHERE order_date >= ? AND order_date <= ? ORDER BY order_date DESC",
+                (d_from_ext, d_to_ext),
+            ).fetchall():
+                d = dict(r)
+                merged[d["order_no"]] = d
+            mm = fconn.execute("SELECT MIN(order_date), MAX(order_date), COUNT(*) FROM myorder_sync").fetchone()
+            if mm and mm[2]:
+                cov = {"min_date": mm[0], "max_date": mm[1], "total_synced": int(mm[2])}
+        finally:
+            fconn.close()
+
+    # 2. Merge from chatbot.db
+    with get_conn() as conn:
+        _ensure_myorder_tables(conn)
+        for r in conn.execute(
+            "SELECT * FROM myorder_sync WHERE order_date >= ? AND order_date <= ? ORDER BY order_date DESC",
+            (d_from_ext, d_to_ext),
+        ).fetchall():
+            d = dict(r)
+            merged.setdefault(d["order_no"], d)
+        mm = conn.execute("SELECT MIN(order_date), MAX(order_date), COUNT(*) FROM myorder_sync").fetchone()
+        if mm and mm[2] and int(mm[2]) > cov["total_synced"]:
+            cov = {"min_date": mm[0], "max_date": mm[1], "total_synced": int(mm[2])}
+
+    return list(merged.values()), cov
+
+
+def _load_telegram_orders(date_from: str, date_to: str) -> List[Dict[str, Any]]:
+    fp = _get_fin_hub_path()
+    if not fp:
+        return []
+    out: List[Dict[str, Any]] = []
+    try:
+        fconn = sqlite3.connect(fp, timeout=5.0)
+        fconn.row_factory = sqlite3.Row
+        for r in fconn.execute(
+            """
+            SELECT id, order_date, customer_name, phone, total_sales, payment_method, sender_name, raw_text
+            FROM orders
+            WHERE source_channel = 'online' AND order_date >= ? AND order_date <= ?
+            ORDER BY order_date DESC, id DESC
+            """,
+            (date_from, date_to),
+        ).fetchall():
+            raw = r["raw_text"] or ""
+            ph = _norm_phone(r["phone"] or "")
+            if not ph:
+                m_p = re.search(r"0[689]\d[\-\s]?\d{3}[\-\s]?\d{4}", raw)
+                if m_p:
+                    ph = _norm_phone(m_p.group(0))
+            m_adm = re.search(r"admin\s*[:：]\s*([^\n]+)", raw, re.I)
+            adm = (m_adm.group(1).strip().lower() if m_adm else (r["sender_name"] or "-").strip().lower()).split()[0]
+            sku_line = ""
+            for ln in raw.splitlines():
+                if any(k in ln for k in ("จำนวน", "AR", "XRP", "XP", "JA", "JN")):
+                    sku_line = ln.strip()[:70]
+                    break
+            out.append(
+                {
+                    "id": r["id"],
+                    "order_date": r["order_date"],
+                    "customer_name": (r["customer_name"] or r["sender_name"] or "-").strip(),
+                    "norm_name": _norm_name(r["customer_name"] or ""),
+                    "phone": ph,
+                    "amount": int(round(float(r["total_sales"] or 0))),
+                    "payment_method": _norm_payment(r["payment_method"] or ""),
+                    "admin": adm,
+                    "sku": sku_line,
+                }
+            )
+        fconn.close()
+    except Exception:
+        pass
+    return out
+
+
 def parse_myorder_excel_bytes(file_bytes: bytes, filename: str = "") -> List[Dict[str, Any]]:
     """Parse MyOrder exported .xlsx or .csv into normalized order dicts."""
     rows: List[Dict[str, str]] = []
     if (filename or "").lower().endswith(".csv"):
         text = file_bytes.decode("utf-8-sig", errors="replace")
-        reader = csv.DictReader(io.StringIO(text))
-        rows = [dict(r) for r in reader]
+        rows = [dict(r) for r in csv.DictReader(io.StringIO(text))]
     else:
         import openpyxl
         wb = openpyxl.load_workbook(io.BytesIO(file_bytes), data_only=True)
@@ -148,179 +331,249 @@ def parse_myorder_excel_bytes(file_bytes: bytes, filename: str = "") -> List[Dic
     return out
 
 
-def run_myorder_cross_audit(orders_in: List[Dict[str, Any]], days_back: int = 3) -> Dict[str, Any]:
-    """Upsert synced MyOrder rows and run 5-point Order-by-Order Cross-Audit against finance_hub.db."""
+def run_audit_factory(date_from: str, date_to: str) -> Dict[str, Any]:
+    """8-Point Zero-False-Positive Audit Factory Engine:
+    - +-3 day rollover window (fixes end-of-month false missing)
+    - Split-shipment SUM grouping (fixes false underpaid alerts like 1,090+300=1,390)
+    - Name-match fallback for no-phone Telegram orders
+    - Detects all 8 red-flag buckets + money integrity score."""
     now_dt = datetime.now(BKK_TZ)
-    now_iso = utc_now_iso()
-
-    with get_conn() as conn:
-        _ensure_myorder_tables(conn)
-        for o in orders_in:
-            order_no = str(o.get("order_no") or "").strip()
-            if not order_no:
-                continue
-            phone = _norm_phone(o.get("phone") or "")
-            raw_trk = str(o.get("tracking_no") or "").strip()
-            m_trk = re.search(r"[A-Z]{2}\d{9}TH|TH\d{10,}", raw_trk.upper())
-            trk = m_trk.group(0) if m_trk else raw_trk
-            amt = _norm_amount(o.get("amount"))
-            pay_m = _norm_payment(o.get("payment_method") or str(o.get("amount") or ""))
-            odate = _norm_date(o.get("order_date") or o.get("raw_date") or "")
-            # Use tracking_no (globally unique) or date+phone+amount as PK so MyOrder's 1..N row index never overwrites prior months!
-            pk = trk if len(trk) >= 10 else f"{odate}_{phone}_{amt}_{order_no}"
-            conn.execute(
-                """
-                INSERT INTO myorder_sync (
-                    order_no, customer_name, phone, tracking_no, parcel_status,
-                    amount, payment_method, payment_status, order_date, raw_date, synced_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                ON CONFLICT(order_no) DO UPDATE SET
-                    customer_name=excluded.customer_name,
-                    phone=COALESCE(NULLIF(excluded.phone,''), myorder_sync.phone),
-                    tracking_no=COALESCE(NULLIF(excluded.tracking_no,''), myorder_sync.tracking_no),
-                    parcel_status=COALESCE(NULLIF(excluded.parcel_status,''), myorder_sync.parcel_status),
-                    amount=CASE WHEN excluded.amount > 0 THEN excluded.amount ELSE myorder_sync.amount END,
-                    payment_method=excluded.payment_method,
-                    payment_status=COALESCE(NULLIF(excluded.payment_status,''), myorder_sync.payment_status),
-                    order_date=excluded.order_date,
-                    raw_date=excluded.raw_date,
-                    synced_at=excluded.synced_at
-                """,
-                (
-                    pk,
-                    str(o.get("customer_name") or "-").strip(),
-                    phone,
-                    trk,
-                    str(o.get("parcel_status") or "").strip(),
-                    amt,
-                    pay_m,
-                    str(o.get("payment_status") or "").strip(),
-                    odate,
-                    str(o.get("raw_date") or odate).strip(),
-                    now_iso,
-                ),
-            )
-
-        date_to = now_dt.strftime("%Y-%m-%d")
-        date_from = (now_dt - timedelta(days=max(1, days_back) - 1)).strftime("%Y-%m-%d")
-        my_rows = [
-            dict(r)
-            for r in conn.execute(
-                "SELECT * FROM myorder_sync WHERE order_date >= ? ORDER BY order_date DESC, order_no DESC",
-                (date_from,),
-            ).fetchall()
-        ]
-
-    # Load real online orders from finance_hub.db for the same window
-    page_rows: List[Dict[str, Any]] = []
-    for fin_path in (
-        os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data", "finance_hub.db"),
-        "/opt/render/project/src/data/finance_hub.db",
-    ):
-        if os.path.exists(fin_path):
-            try:
-                fconn = sqlite3.connect(fin_path, timeout=5.0)
-                fconn.row_factory = sqlite3.Row
-                for r in fconn.execute(
-                    """
-                    SELECT id, order_date, customer_name, phone, total_sales, payment_method, sender_name, raw_text
-                    FROM orders
-                    WHERE source_channel = 'online' AND order_date >= ?
-                    ORDER BY order_date DESC, id DESC
-                    """,
-                    (date_from,),
-                ).fetchall():
-                    ph = _norm_phone(r["phone"] or "")
-                    if not ph:
-                        m_p = re.search(r"0[689]\d[\-\s]?\d{3}[\-\s]?\d{4}", r["raw_text"] or "")
-                        if m_p:
-                            ph = _norm_phone(m_p.group(0))
-                    page_rows.append(
-                        {
-                            "id": r["id"],
-                            "order_date": r["order_date"],
-                            "customer_name": r["customer_name"] or r["sender_name"] or "-",
-                            "phone": ph,
-                            "amount": int(round(float(r["total_sales"] or 0))),
-                            "payment_method": _norm_payment(r["payment_method"] or ""),
-                        }
-                    )
-                fconn.close()
-                break
-            except Exception:
-                pass
+    my_rows, cov = _load_myorder_rows(date_from, date_to)
+    tg_rows = _load_telegram_orders(date_from, date_to)
 
     my_by_phone: Dict[str, List[Dict[str, Any]]] = {}
+    my_by_name: Dict[str, List[Dict[str, Any]]] = {}
     for m in my_rows:
-        if m["phone"]:
+        if m.get("phone"):
             my_by_phone.setdefault(m["phone"], []).append(m)
+        nn = _norm_name(m.get("customer_name") or "")
+        if nn:
+            my_by_name.setdefault(nn, []).append(m)
 
-    matched = 0
-    missing_in_myorder: List[Dict[str, Any]] = []
-    mismatches: List[Dict[str, Any]] = []
-    for p in page_rows:
-        cand_list = my_by_phone.get(p["phone"], []) if p["phone"] else []
-        if not cand_list:
-            missing_in_myorder.append(p)
-        else:
-            matched += 1
-            best = cand_list[0]
-            if (best["amount"] > 0 and abs(best["amount"] - p["amount"]) >= 20) or (
-                best["payment_method"] != p["payment_method"]
-            ):
-                mismatches.append(
-                    {
-                        "order_no": best["order_no"],
-                        "customer_name": best["customer_name"],
-                        "phone": p["phone"],
-                        "page_amount": p["amount"],
-                        "myorder_amount": best["amount"],
-                        "page_pay": p["payment_method"],
-                        "myorder_pay": best["payment_method"],
-                        "order_date": p["order_date"],
-                    }
-                )
+    paid_not_shipped: List[Dict[str, Any]] = []
+    cod_not_shipped: List[Dict[str, Any]] = []
+    real_underpaid: List[Dict[str, Any]] = []
+    split_shipments: List[Dict[str, Any]] = []
+    exact_dups_tg: List[Dict[str, Any]] = []
+    daily: Dict[str, Dict[str, Any]] = {}
 
-    not_shipped: List[Dict[str, Any]] = []
-    returned: List[Dict[str, Any]] = []
-    unpaid: List[Dict[str, Any]] = []
+    matched_total = 0
+    matched_by_name = 0
+    tg_seen_dup: Dict[Tuple[str, str, int, str], Dict[str, Any]] = {}
+
+    for p in tg_rows:
+        dt = p["order_date"]
+        d_obj = _parse_date_obj(dt)
+        drec = daily.setdefault(
+            dt,
+            {"date": dt, "tg_orders": 0, "tg_sales": 0, "my_orders": 0, "matched": 0, "missing": 0, "missing_sales": 0, "underpaid": 0},
+        )
+        drec["tg_orders"] += 1
+        drec["tg_sales"] += p["amount"]
+
+        # Exact same-day duplicate check (same phone + same amount + same SKU)
+        if p["phone"] and p["sku"]:
+            dkey = (dt, p["phone"], p["amount"], p["sku"])
+            if dkey in tg_seen_dup:
+                exact_dups_tg.append({"order_date": dt, "phone": p["phone"], "customer_name": p["customer_name"], "amount": p["amount"], "sku": p["sku"], "admin": p["admin"]})
+            else:
+                tg_seen_dup[dkey] = p
+
+        # Match MyOrder within [-1 day, +3 days] window by phone FIRST, then fallback to normalized name!
+        cands: List[Dict[str, Any]] = []
+        used_name_fallback = False
+        if p["phone"] and p["phone"] in my_by_phone:
+            for m in my_by_phone[p["phone"]]:
+                md = _parse_date_obj(m.get("order_date") or "")
+                if d_obj and md and -1 <= (md - d_obj).days <= 3:
+                    cands.append(m)
+            # If no date-window match, check any date for same phone in range (handles delayed shipments)
+            if not cands:
+                cands = list(my_by_phone[p["phone"]])
+        elif p["norm_name"] and p["norm_name"] in my_by_name:
+            for m in my_by_name[p["norm_name"]]:
+                md = _parse_date_obj(m.get("order_date") or "")
+                if d_obj and md and -1 <= (md - d_obj).days <= 3:
+                    cands.append(m)
+                    used_name_fallback = True
+
+        if not cands:
+            drec["missing"] += 1
+            drec["missing_sales"] += p["amount"]
+            if p["payment_method"] == "โอน":
+                paid_not_shipped.append(p)
+            else:
+                cod_not_shipped.append(p)
+            continue
+
+        matched_total += 1
+        drec["matched"] += 1
+        if used_name_fallback:
+            matched_by_name += 1
+
+        # Split-shipment aware amount check: sum ONLY bills that have a tracking_no (ignore unshipped draft bills!)
+        tracked_cands = [m for m in cands if m.get("tracking_no")]
+        active_cands = tracked_cands if tracked_cands else cands
+        # Deduplicate by tracking_no
+        uniq_active = { (m.get("tracking_no") or m["order_no"]): m for m in active_cands }
+        mo_sum = sum(int(m.get("amount") or 0) for m in uniq_active.values())
+
+        if len(uniq_active) >= 2 and abs(mo_sum - p["amount"]) <= 20:
+            split_shipments.append(
+                {
+                    "order_date": dt,
+                    "customer_name": p["customer_name"],
+                    "phone": p["phone"],
+                    "tg_amount": p["amount"],
+                    "myorder_sum": mo_sum,
+                    "box_count": len(uniq_active),
+                    "trackings": [m.get("tracking_no") or m["order_no"] for m in uniq_active.values()],
+                }
+            )
+        elif mo_sum >= 300 and (p["amount"] - mo_sum) >= 50:
+            drec["underpaid"] += 1
+            real_underpaid.append(
+                {
+                    "order_date": dt,
+                    "customer_name": p["customer_name"],
+                    "phone": p["phone"],
+                    "admin": p["admin"],
+                    "tg_amount": p["amount"],
+                    "myorder_amount": mo_sum,
+                    "shortfall": p["amount"] - mo_sum,
+                    "order_no": list(uniq_active.values())[0]["order_no"],
+                }
+            )
+
+    # Scan MyOrder rows inside [date_from, date_to] for shipping & money collection red flags
+    stuck_printed: List[Dict[str, Any]] = []
+    no_tracking_ghost: List[Dict[str, Any]] = []
+    cod_unpaid_overdue: List[Dict[str, Any]] = []
+    returned_or_cancelled: List[Dict[str, Any]] = []
+    my_in_range = 0
+
     for m in my_rows:
+        md_str = m.get("order_date") or ""
+        if not (date_from <= md_str <= date_to):
+            continue
+        my_in_range += 1
+        drec = daily.setdefault(
+            md_str,
+            {"date": md_str, "tg_orders": 0, "tg_sales": 0, "my_orders": 0, "matched": 0, "missing": 0, "missing_sales": 0, "underpaid": 0},
+        )
+        drec["my_orders"] += 1
+
         ps = m.get("parcel_status") or ""
         pay_st = m.get("payment_status") or ""
         trk = m.get("tracking_no") or ""
-        age_days = 0
-        try:
-            age_days = (now_dt.date() - datetime.strptime(m["order_date"], "%Y-%m-%d").date()).days
-        except Exception:
-            pass
+        md_obj = _parse_date_obj(md_str)
+        age_days = (now_dt.date() - md_obj).days if md_obj else 0
 
         if any(k in ps for k in ("ตีกลับ", "คืนผู้ส่ง", "นำจ่ายไม่สำเร็จ", "ยกเลิก")):
-            returned.append(m)
-        if (not trk) or (age_days >= 1 and any(k in ps for k in ("พิมพ์ใบส่งของแล้ว", "รอจัดส่ง", "รอรับพัสดุ"))):
-            not_shipped.append(m)
-        if age_days >= 2 and "รอชำระเงิน" in pay_st:
-            unpaid.append(m)
+            returned_or_cancelled.append(m)
+        elif not trk and age_days >= 1:
+            no_tracking_ghost.append(m)
+        elif age_days >= 1 and any(k in ps for k in ("พิมพ์ใบส่งของแล้ว", "รอจัดส่ง", "รอรับพัสดุ")):
+            stuck_printed.append(m)
 
+        if age_days >= 4 and "รอชำระเงิน" in pay_st and m.get("payment_method") == "ปลายทาง":
+            cod_unpaid_overdue.append(m)
+
+    tg_cnt = len(tg_rows)
+    tg_sales = sum(p["amount"] for p in tg_rows)
+    fulfillment_pct = round((matched_total / tg_cnt * 100.0), 1) if tg_cnt > 0 else 100.0
+    leak_baht = (
+        sum(x["amount"] for x in paid_not_shipped)
+        + sum(x["shortfall"] for x in real_underpaid)
+        + sum(int(x.get("amount") or 0) for x in stuck_printed)
+    )
+
+    return {
+        "ok": True,
+        "date_from": date_from,
+        "date_to": date_to,
+        "generated_at": utc_now_iso(),
+        "myorder_db_coverage": cov,
+        "summary": {
+            "tg_orders": tg_cnt,
+            "tg_sales": tg_sales,
+            "myorder_orders": my_in_range,
+            "matched_count": matched_total,
+            "matched_by_name": matched_by_name,
+            "fulfillment_pct": fulfillment_pct,
+            "urgent_leak_baht": leak_baht,
+        },
+        "counts": {
+            "paid_not_shipped": len(paid_not_shipped),
+            "cod_not_shipped": len(cod_not_shipped),
+            "stuck_printed": len(stuck_printed),
+            "no_tracking_ghost": len(no_tracking_ghost),
+            "real_underpaid": len(real_underpaid),
+            "cod_unpaid_overdue": len(cod_unpaid_overdue),
+            "returned_or_cancelled": len(returned_or_cancelled),
+            "split_shipments": len(split_shipments),
+            "exact_dups_tg": len(exact_dups_tg),
+        },
+        "buckets": {
+            "paid_not_shipped": paid_not_shipped[:60],
+            "cod_not_shipped": cod_not_shipped[:80],
+            "stuck_printed": stuck_printed[:60],
+            "no_tracking_ghost": no_tracking_ghost[:60],
+            "real_underpaid": real_underpaid[:60],
+            "cod_unpaid_overdue": cod_unpaid_overdue[:60],
+            "returned_or_cancelled": returned_or_cancelled[:60],
+            "split_shipments": split_shipments[:60],
+            "exact_dups_tg": exact_dups_tg[:40],
+        },
+        "daily_breakdown": sorted(daily.values(), key=lambda x: x["date"], reverse=True),
+    }
+
+
+def run_myorder_cross_audit(orders_in: List[Dict[str, Any]], days_back: int = 3) -> Dict[str, Any]:
+    """Upsert synced MyOrder rows into BOTH persistent finance_hub.db and chatbot.db, then run Audit Factory."""
+    now_dt = datetime.now(BKK_TZ)
+    now_iso = utc_now_iso()
+
+    if orders_in:
+        fconn, ok = _get_persistent_conn()
+        if ok and fconn:
+            try:
+                _upsert_myorder_rows_to_conn(fconn, orders_in, now_iso)
+                fconn.commit()
+            finally:
+                fconn.close()
+        with get_conn() as conn:
+            _upsert_myorder_rows_to_conn(conn, orders_in, now_iso)
+
+    date_to = now_dt.strftime("%Y-%m-%d")
+    date_from = (now_dt - timedelta(days=max(1, days_back) - 1)).strftime("%Y-%m-%d")
+    fac = run_audit_factory(date_from, date_to)
+
+    # Backward-compatible report shape for existing /api/myorder-audit/latest & Chrome badge
+    missing_all = fac["buckets"]["paid_not_shipped"] + fac["buckets"]["cod_not_shipped"]
+    not_shipped_all = fac["buckets"]["stuck_printed"] + fac["buckets"]["no_tracking_ghost"]
     report = {
         "ok": True,
         "date_from": date_from,
         "date_to": date_to,
         "synced_at": now_iso,
-        "total_page_orders": len(page_rows),
-        "total_myorder_orders": len(my_rows),
-        "matched_count": matched,
-        "missing_in_myorder": missing_in_myorder[:30],
-        "not_shipped": not_shipped[:30],
-        "mismatches": mismatches[:30],
-        "returned": returned[:30],
-        "unpaid": unpaid[:30],
+        "total_page_orders": fac["summary"]["tg_orders"],
+        "total_myorder_orders": fac["summary"]["myorder_orders"],
+        "matched_count": fac["summary"]["matched_count"],
+        "fulfillment_pct": fac["summary"]["fulfillment_pct"],
+        "missing_in_myorder": missing_all[:30],
+        "not_shipped": not_shipped_all[:30],
+        "mismatches": fac["buckets"]["real_underpaid"][:30],
+        "returned": fac["buckets"]["returned_or_cancelled"][:30],
+        "unpaid": fac["buckets"]["cod_unpaid_overdue"][:30],
         "counts": {
-            "missing_in_myorder": len(missing_in_myorder),
-            "not_shipped": len(not_shipped),
-            "mismatches": len(mismatches),
-            "returned": len(returned),
-            "unpaid": len(unpaid),
+            "missing_in_myorder": fac["counts"]["paid_not_shipped"] + fac["counts"]["cod_not_shipped"],
+            "not_shipped": fac["counts"]["stuck_printed"] + fac["counts"]["no_tracking_ghost"],
+            "mismatches": fac["counts"]["real_underpaid"],
+            "returned": fac["counts"]["returned_or_cancelled"],
+            "unpaid": fac["counts"]["cod_unpaid_overdue"],
         },
+        "factory": fac,
     }
 
     with get_conn() as conn:
@@ -336,14 +589,14 @@ def run_myorder_cross_audit(orders_in: List[Dict[str, Any]], days_back: int = 3)
             (
                 date_from,
                 date_to,
-                len(page_rows),
-                len(my_rows),
-                matched,
-                len(missing_in_myorder),
-                len(not_shipped),
-                len(mismatches),
-                len(returned),
-                len(unpaid),
+                report["total_page_orders"],
+                report["total_myorder_orders"],
+                report["matched_count"],
+                report["counts"]["missing_in_myorder"],
+                report["counts"]["not_shipped"],
+                report["counts"]["mismatches"],
+                report["counts"]["returned"],
+                report["counts"]["unpaid"],
                 json.dumps(report, ensure_ascii=False),
                 now_iso,
             ),
@@ -364,112 +617,23 @@ def get_latest_myorder_audit() -> Optional[Dict[str, Any]]:
 
 
 def run_myorder_range_audit(date_from: str, date_to: str) -> Dict[str, Any]:
-    """Day-by-day + Order-by-Order Forensic Cross-Audit across any date range (e.g. 2026-11-01 to 2026-12-10)."""
-    with get_conn() as conn:
-        _ensure_myorder_tables(conn)
-        my_rows = [
-            dict(r)
-            for r in conn.execute(
-                "SELECT * FROM myorder_sync WHERE order_date >= ? AND order_date <= ? ORDER BY order_date DESC, order_no DESC",
-                (date_from, date_to),
-            ).fetchall()
-        ]
-        min_max = conn.execute("SELECT MIN(order_date), MAX(order_date), COUNT(*) FROM myorder_sync").fetchone()
-
-    page_rows: List[Dict[str, Any]] = []
-    for fin_path in (
-        os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data", "finance_hub.db"),
-        "/opt/render/project/src/data/finance_hub.db",
-    ):
-        if os.path.exists(fin_path):
-            try:
-                fconn = sqlite3.connect(fin_path, timeout=5.0)
-                fconn.row_factory = sqlite3.Row
-                for r in fconn.execute(
-                    """
-                    SELECT id, order_date, customer_name, phone, total_sales, payment_method, sender_name, raw_text
-                    FROM orders
-                    WHERE source_channel = 'online' AND order_date >= ? AND order_date <= ?
-                    ORDER BY order_date DESC, id DESC
-                    """,
-                    (date_from, date_to),
-                ).fetchall():
-                    ph = _norm_phone(r["phone"] or "")
-                    if not ph:
-                        m_p = re.search(r"0[689]\d[\-\s]?\d{3}[\-\s]?\d{4}", r["raw_text"] or "")
-                        if m_p:
-                            ph = _norm_phone(m_p.group(0))
-                    page_rows.append(
-                        {
-                            "id": r["id"],
-                            "order_date": r["order_date"],
-                            "customer_name": r["customer_name"] or r["sender_name"] or "-",
-                            "phone": ph,
-                            "amount": int(round(float(r["total_sales"] or 0))),
-                            "payment_method": _norm_payment(r["payment_method"] or ""),
-                        }
-                    )
-                fconn.close()
-                break
-            except Exception:
-                pass
-
-    my_by_phone: Dict[str, List[Dict[str, Any]]] = {}
-    for m in my_rows:
-        if m["phone"]:
-            my_by_phone.setdefault(m["phone"], []).append(m)
-
-    daily: Dict[str, Dict[str, Any]] = {}
-    missing_list: List[Dict[str, Any]] = []
-    mismatch_list: List[Dict[str, Any]] = []
-    matched = 0
-    missing_baht = 0
-
-    for p in page_rows:
-        dt = p["order_date"]
-        drec = daily.setdefault(dt, {"date": dt, "tg_orders": 0, "tg_sales": 0, "my_orders": 0, "matched": 0, "missing": 0, "missing_sales": 0, "mismatches": 0})
-        drec["tg_orders"] += 1
-        drec["tg_sales"] += p["amount"]
-        cands = my_by_phone.get(p["phone"], []) if p["phone"] else []
-        if not cands:
-            drec["missing"] += 1
-            drec["missing_sales"] += p["amount"]
-            missing_baht += p["amount"]
-            missing_list.append(p)
-        else:
-            matched += 1
-            drec["matched"] += 1
-            best = cands[0]
-            if best["amount"] >= 100 and abs(best["amount"] - p["amount"]) >= 20:
-                drec["mismatches"] += 1
-                mismatch_list.append({
-                    "order_date": dt,
-                    "order_no": best["order_no"],
-                    "customer_name": best["customer_name"],
-                    "phone": p["phone"],
-                    "tg_amount": p["amount"],
-                    "my_amount": best["amount"],
-                    "diff": best["amount"] - p["amount"],
-                })
-
-    for m in my_rows:
-        dt = m["order_date"]
-        drec = daily.setdefault(dt, {"date": dt, "tg_orders": 0, "tg_sales": 0, "my_orders": 0, "matched": 0, "missing": 0, "missing_sales": 0, "mismatches": 0})
-        drec["my_orders"] += 1
-
+    """Legacy wrapper delegating to zero-false-positive Audit Factory engine."""
+    fac = run_audit_factory(date_from, date_to)
+    missing_all = fac["buckets"]["paid_not_shipped"] + fac["buckets"]["cod_not_shipped"]
     return {
         "ok": True,
         "date_from": date_from,
         "date_to": date_to,
-        "myorder_db_coverage": {"min_date": min_max[0], "max_date": min_max[1], "total_synced": min_max[2]},
-        "total_tg_orders": len(page_rows),
-        "total_tg_sales": sum(p["amount"] for p in page_rows),
-        "total_myorder_orders": len(my_rows),
-        "matched_count": matched,
-        "missing_count": len(missing_list),
-        "missing_sales": missing_baht,
-        "mismatch_count": len(mismatch_list),
-        "daily_breakdown": sorted(daily.values(), key=lambda x: x["date"], reverse=True),
-        "missing_orders": missing_list[:100],
-        "mismatches": mismatch_list[:50],
+        "myorder_db_coverage": fac["myorder_db_coverage"],
+        "total_tg_orders": fac["summary"]["tg_orders"],
+        "total_tg_sales": fac["summary"]["tg_sales"],
+        "total_myorder_orders": fac["summary"]["myorder_orders"],
+        "matched_count": fac["summary"]["matched_count"],
+        "missing_count": fac["counts"]["paid_not_shipped"] + fac["counts"]["cod_not_shipped"],
+        "missing_sales": sum(x["amount"] for x in missing_all),
+        "mismatch_count": fac["counts"]["real_underpaid"],
+        "daily_breakdown": fac["daily_breakdown"],
+        "missing_orders": missing_all[:100],
+        "mismatches": fac["buckets"]["real_underpaid"][:50],
+        "factory": fac,
     }

@@ -2041,3 +2041,53 @@ async def api_myorder_poll_command():
     _MYORDER_PENDING_CMD = {}
     return {"ok": True, "command": cmd or None}
 
+
+@app.get("/audit-factory")
+async def audit_factory_page():
+    html_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static", "audit_factory.html")
+    if os.path.exists(html_path):
+        return FileResponse(html_path)
+    raise HTTPException(status_code=404, detail="Audit Factory UI not found")
+
+
+@app.get("/api/audit-factory")
+async def api_audit_factory(days: int = 7, date_from: Optional[str] = None, date_to: Optional[str] = None):
+    from myorder_audit import run_audit_factory
+    bkk_now = datetime.now(BKK_TZ)
+    d_to = date_to or bkk_now.strftime("%Y-%m-%d")
+    if date_from:
+        d_from = date_from
+    elif days >= 300:
+        d_from = f"{bkk_now.year}-01-01"
+    else:
+        d_from = (bkk_now - timedelta(days=max(1, int(days)) - 1)).strftime("%Y-%m-%d")
+    return await asyncio.to_thread(run_audit_factory, d_from, d_to)
+
+
+@app.post("/api/audit-factory/telegram")
+async def api_audit_factory_telegram(days: int = 7):
+    from myorder_audit import run_audit_factory
+    from telegram_notifier import send_telegram_text
+    bkk_now = datetime.now(BKK_TZ)
+    d_to = bkk_now.strftime("%Y-%m-%d")
+    d_from = f"{bkk_now.year}-01-01" if days >= 300 else (bkk_now - timedelta(days=max(1, int(days)) - 1)).strftime("%Y-%m-%d")
+    fac = await asyncio.to_thread(run_audit_factory, d_from, d_to)
+    s = fac["summary"]
+    c = fac["counts"]
+    lines = [
+        f"🏭 <b>AUDIT FACTORY REPORT ({d_from} ถึง {d_to})</b>",
+        f"✅ ส่งตรงกันจริง: <b>{s['matched_count']:,}/{s['tg_orders']:,} ({s['fulfillment_pct']}%)</b> | ยอด TG: ฿{s['tg_sales']:,}",
+        f"🔥 เงินเสี่ยงรั่วด่วน: <b>฿{s['urgent_leak_baht']:,}</b>",
+        f"🚨 โอนแล้วไม่เจอบิล MyOrder: <b>{c['paid_not_shipped']}</b>",
+        f"🚨 พิมพ์ใบแล้วค้างไม่ส่ง >24ชม.: <b>{c['stuck_printed']}</b> | ไร้เลขพัสดุ: <b>{c['no_tracking_ghost']}</b>",
+        f"🚨 ยอด MyOrder ขาดจริง: <b>{c['real_underpaid']}</b>",
+        f"🚨 COD ค้างจ่าย >4วัน: <b>{c['cod_unpaid_overdue']}</b> | ตีกลับ: <b>{c['returned_or_cancelled']}</b>",
+        f"📦 แยกส่ง 2 กล่อง: <b>{c['split_shipments']}</b> | ซ้ำเป๊ะ SKU: <b>{c['exact_dups_tg']}</b>",
+    ]
+    for x in (fac["buckets"]["paid_not_shipped"] or [])[:5]:
+        lines.append(f"  💰 โอนตกหล่น: {x['order_date']} {x['customer_name']} ({x['phone']}) ฿{x['amount']:,}")
+    for x in (fac["buckets"]["stuck_printed"] or [])[:5]:
+        lines.append(f"  📦 ค้างส่ง: {x['order_date']} {x['customer_name']} ({x['tracking_no']}) ฿{x['amount']:,}")
+    ok = await send_telegram_text("\n".join(lines))
+    return {"ok": ok, "summary": s, "counts": c}
+
