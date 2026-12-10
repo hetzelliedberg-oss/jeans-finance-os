@@ -234,10 +234,10 @@ def _load_telegram_orders(date_from: str, date_to: str) -> List[Dict[str, Any]]:
         fconn.row_factory = sqlite3.Row
         for r in fconn.execute(
             """
-            SELECT id, order_date, customer_name, phone, total_sales, payment_method, sender_name, raw_text
+            SELECT id, order_date, order_time, customer_name, phone, total_sales, payment_method, sender_name, raw_text
             FROM orders
             WHERE source_channel = 'online' AND order_date >= ? AND order_date <= ?
-            ORDER BY order_date DESC, id DESC
+            ORDER BY order_date DESC, order_time DESC, id DESC
             """,
             (date_from, date_to),
         ).fetchall():
@@ -264,10 +264,16 @@ def _load_telegram_orders(date_from: str, date_to: str) -> List[Dict[str, Any]]:
             if (not real_name or "เก่า" in real_name) and fb_str:
                 real_name = fb_str
             display_name = f"{real_name} (FB: {fb_str})" if (fb_str and fb_str.lower() not in real_name.lower()) else (real_name or r["sender_name"] or "-")
+            otime = str(r["order_time"] or "").strip()
+            time_hhmm = ""
+            m_tm = re.search(r"(\d{2}:\d{2})", otime)
+            if m_tm:
+                time_hhmm = m_tm.group(1)
             out.append(
                 {
                     "id": r["id"],
                     "order_date": r["order_date"],
+                    "order_time": time_hhmm,
                     "customer_name": display_name,
                     "norm_name": _norm_name(real_name or fb_str),
                     "phone": ph,
@@ -509,12 +515,24 @@ def run_audit_factory(date_from: str, date_to: str) -> Dict[str, Any]:
         + sum(x["shortfall"] for x in real_underpaid)
         + sum(int(x.get("amount") or 0) for x in stuck_printed)
     )
+    # Honest Data Completeness Check so UI NEVER shows misleading green '0' when MyOrder isn't synced for this range!
+    if my_in_range == 0 and tg_cnt > 0:
+        sync_health = "MISSING_MYORDER"
+        sync_warning = f"ยังไม่มีข้อมูล MyOrder ช่วง {date_from} ถึง {date_to} (MyOrder = 0 บิล จาก Telegram {tg_cnt} บิล) — ตัวเลข 0 ในหมวด MyOrder ยังสรุปไม่ได้ว่าไม่มีปัญหา! กรุณาล้างช่องค้นหาบนหน้า MyOrder แล้วกด 'สั่ง Chrome กวาด MyOrder' หรืออัปโหลด Excel"
+    elif tg_cnt > 0 and my_in_range < tg_cnt * 0.6:
+        sync_health = "PARTIAL"
+        sync_warning = f"ข้อมูล MyOrder ช่วงนี้ยังไม่ครบ ({my_in_range} บิล จาก Telegram {tg_cnt} บิล = {round(my_in_range/tg_cnt*100)}%) — กวาดเพิ่มใน MyOrder หรืออัปโหลด Excel เพื่อให้ผล Audit ครบ 100%"
+    else:
+        sync_health = "COMPLETE"
+        sync_warning = ""
 
     return {
         "ok": True,
         "date_from": date_from,
         "date_to": date_to,
         "generated_at": utc_now_iso(),
+        "sync_health": sync_health,
+        "sync_warning": sync_warning,
         "myorder_db_coverage": cov,
         "summary": {
             "tg_orders": tg_cnt,

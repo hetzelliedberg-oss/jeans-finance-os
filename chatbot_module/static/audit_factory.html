@@ -58,6 +58,8 @@
     </div>
   </div>
 
+  <div id="syncBanner" style="display:none;background:#7f1d1d;border:1px solid #ef4444;color:#fecaca;padding:12px 16px;border-radius:12px;margin-bottom:14px;font-size:13.5px;font-weight:700;line-height:1.5;"></div>
+
   <div class="kpis">
     <div class="kpi"><div class="lbl">อัตราจัดส่งตรงกันจริง</div><div class="val good" id="kPct">-</div><div class="note" id="kMatch">-</div></div>
     <div class="kpi"><div class="lbl">🔥 ยอดเงินเสี่ยงรั่วด่วน</div><div class="val bad" id="kLeak">฿0</div><div class="note">โอนตกหล่น + ยอดขาด + ค้างส่ง</div></div>
@@ -109,10 +111,23 @@ async function loadRange(d){
   document.getElementById('kSync').textContent = `${fmt(cov.total_synced)} บิล`;
   document.getElementById('kSpan').textContent = cov.min_date ? `${cov.min_date} ถึง ${cov.max_date}` : 'รอซิงก์จาก Chrome';
 
+  const banner = document.getElementById('syncBanner');
+  if(curData.sync_warning){
+    banner.style.display = 'block';
+    banner.style.background = curData.sync_health === 'MISSING_MYORDER' ? '#7f1d1d' : '#78350f';
+    banner.style.borderColor = curData.sync_health === 'MISSING_MYORDER' ? '#ef4444' : '#f59e0b';
+    banner.textContent = '⚠️ ' + curData.sync_warning;
+  } else {
+    banner.style.display = 'none';
+  }
+
+  const moMissing = curData.sync_health === 'MISSING_MYORDER';
+  const moBuckets = new Set(['stuck_printed','real_underpaid','cod_unpaid_overdue','no_tracking_ghost','returned_or_cancelled','split_shipments','exchange_1baht','extra_in_myorder']);
   document.getElementById('bucketTabs').innerHTML = BUCKET_META.map(([k, lbl])=>{
     const n = c[k] || 0;
+    const isUnverified = moMissing && moBuckets.has(k);
     return `<button class="btab ${curBucket===k?'active':''}" onclick="selectBucket('${k}')">
-      <div class="cnt ${n>0?'red':'ok'}">${fmt(n)}</div>
+      <div class="cnt ${isUnverified?'':(n>0?'red':'ok')}" style="${isUnverified?'color:#fbbf24;':''}">${isUnverified ? '? รอซิงก์' : fmt(n)}</div>
       <div class="name">${lbl}</div>
     </button>`;
   }).join('');
@@ -134,16 +149,17 @@ function renderTable(){
     document.getElementById('tableBox').innerHTML = '<div class="sub" style="padding:18px 0;">✅ ไม่พบข้อผิดพลาดในหมวดนี้</div>';
     return;
   }
-  let html = '<table><thead><tr><th>วันที่</th><th>ลูกค้า</th><th>เบอร์โทร</th><th>รายละเอียด / เลขพัสดุ</th><th>ยอดเงิน</th><th>สถานะ / แอดมิน</th></tr></thead><tbody>';
+  let html = '<table><thead><tr><th>วันที่ / เวลา</th><th>ลูกค้า</th><th>เบอร์โทร</th><th>รายละเอียด / เลขพัสดุ</th><th>ยอดเงิน & ชำระ</th><th>สถานะ / แอดมิน</th></tr></thead><tbody>';
   for(const x of rows){
-    const dt = x.order_date || '-';
+    const dt = (x.order_date || '-') + (x.order_time ? ` <span style="color:#60a5fa;font-weight:700;">${x.order_time}</span>` : '');
     const nm = x.customer_name || '-';
     const ph = x.phone || '-';
     const detail = x.tracking_no || (x.trackings ? x.trackings.join(', ') : '') || x.sku || x.order_no || '-';
+    const payTag = x.payment_method === 'โอน' ? '💙 โอน' : (x.payment_method ? '📦 COD' : '');
     const amt = x.shortfall ? `TG ฿${fmt(x.tg_amount)} vs MO ฿${fmt(x.myorder_amount)} (ขาด ฿${fmt(x.shortfall)})`
-              : (x.box_count ? `${x.box_count} กล่อง รวม ฿${fmt(x.myorder_sum)}` : `฿${fmt(x.amount)}`);
-    const st = x.parcel_status || x.payment_status || x.admin || x.payment_method || '-';
-    html += `<tr><td>${dt}</td><td><b>${nm}</b></td><td>${ph}</td><td>${detail}</td><td><span class="badge red">${amt}</span></td><td>${st}</td></tr>`;
+              : (x.box_count ? `${x.box_count} กล่อง รวม ฿${fmt(x.myorder_sum)}` : `฿${fmt(x.amount)} ${payTag}`);
+    const st = x.parcel_status || x.payment_status || x.admin || '-';
+    html += `<tr><td style="white-space:nowrap;">${dt}</td><td><b>${nm}</b></td><td>${ph}</td><td>${detail}</td><td><span class="badge red">${amt}</span></td><td>${st}</td></tr>`;
   }
   html += '</tbody></table>';
   document.getElementById('tableBox').innerHTML = html;
