@@ -595,3 +595,100 @@ def list_self_audits(limit: int = 40) -> List[Dict[str, Any]]:
         rows = conn.execute("SELECT * FROM self_audit_logs ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
         return [dict(r) for r in rows]
 
+
+_DEFAULT_PRODUCTS = [
+    ("XRP01", "ยีนส์ขายาวฉลุลายดอก+ลูกปัดคริสตัล", 1290, "2 ตัว 2,400 / เซต 1,590", "M,L,XL,2XL,3XL,4XL", "ฟ้าอ่อน", "ยีนส์ขายาวทรงกระบอกสีฟ้าอ่อน ฉลุลายดอกไม้+ปักลูกปัดคริสตัล"),
+    ("XRP70", "ยีนส์สี่ส่วนปักฉลุ ยาว 26 นิ้ว", 1090, "2 ตัว 2,100 / เซต JA001 1,390", "M,L,XL,2XL,3XL,4XL", "ฟ้า,ดำ", "ยีนส์สี่ส่วนปักฉลุ ยาว 26 นิ้ว มี 2 สี ฟ้า/ดำ"),
+    ("XRP71", "ยีนส์ขายาวปักดอก+ชายฉลุลูกไม้", 1290, "2 ตัว 2,400", "M,L,XL,2XL,3XL,4XL", "ฟ้าอ่อน", "ยีนส์ขายาวสีฟ้าอ่อน ทรงกระบอก ปักดอกไม้+ชายฉลุลูกไม้"),
+    ("XRP53", "ยีนส์ขายาวปักดอก+ฉลุปลายขา", 1290, "2 ตัว 2,400", "M,L,XL,2XL,3XL,4XL", "ฟ้าอ่อน", "ยีนส์ขายาวทรงกระบอกสีฟ้าอ่อน ปักดอกไม้+ฉลุลูกไม้ปลายขา"),
+    ("AR44", "ยีนส์ขายาวปักฉลุลายดอกทั้งตัว", 1290, "2 ตัว 2,400", "M,L,XL,2XL,3XL,4XL", "ฟ้าอ่อน", "ยีนส์ขายาวทรงกระบอกสีฟ้าอ่อน ปักฉลุลายดอกไม้ทั้งตัว"),
+    ("XRP62", "ยีนส์ 8 ส่วนเข้ม แต่งเพชร+ฉลุปลายขา", 1290, "2 ตัว 2,400", "M,L,XL,2XL,3XL,4XL", "น้ำเงินเข้ม", "ยีนส์ 8 ส่วนสีน้ำเงินเข้ม แต่งเพชรช่วงบน+ฉลุลายดอกไม้ปลายขา"),
+    ("XRP02", "ยีนส์ขายาวแถบฉลุลูกไม้ข้างขา", 1290, "2 ตัว 2,400", "M,L,XL,2XL,3XL", "ฟ้าอ่อน", "ยีนส์ขายาวสีฟ้าอ่อน แต่งแถบฉลุลูกไม้ด้านข้างขาทั้งสองข้าง"),
+    ("XRP47", "ยีนส์ขายาวสีเข้มฟอกเรียบหรู", 1190, "2 ตัว 2,200", "M,L,XL,2XL,3XL,4XL", "น้ำเงินเข้ม", "ยีนส์ขายาวสีน้ำเงินเข้มฟอกเฟดช่วงขาเรียบหรู"),
+    ("XRP67", "ยีนส์ขายาวปักดอกไม้หลากสี", 1290, "2 ตัว 2,400", "M,L,XL,2XL,3XL,4XL", "เข้ม,ฟ้า", "ยีนส์ขายาวทรงกระบอก ปักดอกไม้หลากสีสัน"),
+    ("XRP48", "ยีนส์ขายาวสีดำปักดอก ชายโค้ง", 1290, "2 ตัว 2,400", "L,XL,2XL,3XL,4XL", "ดำ", "ยีนส์ขายาวสีดำ ทรงกระบอก ปักดอกไม้รอบตัว ชายขาตัดโค้ง"),
+    ("XRP50", "กระโปรงยีนส์ยาวลูกไม้ปักดอกดำ", 1290, "2 ตัว 2,400", "M,L,XL,2XL,3XL,4XL", "น้ำเงินเข้ม", "กระโปรงยีนส์ยาวสีน้ำเงินเข้ม แต่งชาย+แถบลูกไม้ปักดอกไม้สีดำ"),
+    ("AR38", "กระโปรงยีนส์ยาวแต่งชายฉลุลูกไม้", 1290, "2 ตัว 2,400", "M,L,XL,2XL,3XL,4XL", "น้ำเงินเข้ม", "กระโปรงยีนส์ยาวสีน้ำเงินเข้มฟอก แต่งชายฉลุลูกไม้"),
+    ("AR189", "ยีนส์ขายาวปักดอกปลายขา (โปร 990)", 990, "โปรเคลียร์ไซส์ 990", "M,L,XL,2XL,3XL,4XL", "ฟ้า", "ยีนส์ขายาวปักดอกไม้สีสันสดใสปลายขา"),
+]
+
+
+def _ensure_product_catalog_table(conn) -> None:
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS product_catalog (
+            sku TEXT PRIMARY KEY,
+            name TEXT NOT NULL,
+            price INTEGER NOT NULL DEFAULT 1290,
+            promo_text TEXT DEFAULT '',
+            sizes TEXT DEFAULT 'M,L,XL,2XL,3XL,4XL',
+            colors TEXT DEFAULT '',
+            visual_desc TEXT DEFAULT '',
+            attachment_id TEXT DEFAULT '',
+            active INTEGER DEFAULT 1,
+            updated_at TEXT NOT NULL
+        )
+        """
+    )
+    cnt = conn.execute("SELECT COUNT(*) FROM product_catalog").fetchone()[0]
+    if cnt == 0:
+        now = utc_now_iso()
+        conn.executemany(
+            "INSERT OR IGNORE INTO product_catalog (sku, name, price, promo_text, sizes, colors, visual_desc, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            [(s, n, p, pr, sz, cl, vd, now) for (s, n, p, pr, sz, cl, vd) in _DEFAULT_PRODUCTS],
+        )
+
+
+def list_product_catalog() -> List[Dict[str, Any]]:
+    with get_conn() as conn:
+        _ensure_product_catalog_table(conn)
+        rows = conn.execute("SELECT * FROM product_catalog ORDER BY active DESC, sku ASC").fetchall()
+        return [dict(r) for r in rows]
+
+
+def upsert_product_catalog(item: Dict[str, Any]) -> Dict[str, Any]:
+    sku = str(item.get("sku") or "").strip().upper()
+    if not sku:
+        raise ValueError("SKU is required")
+    now = utc_now_iso()
+    with get_conn() as conn:
+        _ensure_product_catalog_table(conn)
+        conn.execute(
+            """
+            INSERT INTO product_catalog (sku, name, price, promo_text, sizes, colors, visual_desc, attachment_id, active, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(sku) DO UPDATE SET
+                name=excluded.name,
+                price=excluded.price,
+                promo_text=excluded.promo_text,
+                sizes=excluded.sizes,
+                colors=excluded.colors,
+                visual_desc=excluded.visual_desc,
+                attachment_id=excluded.attachment_id,
+                active=excluded.active,
+                updated_at=excluded.updated_at
+            """,
+            (
+                sku,
+                str(item.get("name") or sku).strip(),
+                int(item.get("price") or 1290),
+                str(item.get("promo_text") or "").strip(),
+                str(item.get("sizes") or "M,L,XL,2XL,3XL,4XL").strip(),
+                str(item.get("colors") or "").strip(),
+                str(item.get("visual_desc") or "").strip(),
+                str(item.get("attachment_id") or "").strip(),
+                1 if item.get("active", True) else 0,
+                now,
+            ),
+        )
+        row = conn.execute("SELECT * FROM product_catalog WHERE sku = ?", (sku,)).fetchone()
+        return dict(row)
+
+
+def delete_product_catalog(sku: str) -> bool:
+    with get_conn() as conn:
+        _ensure_product_catalog_table(conn)
+        cur = conn.execute("DELETE FROM product_catalog WHERE sku = ?", (sku.strip().upper(),))
+        return cur.rowcount > 0
+
+

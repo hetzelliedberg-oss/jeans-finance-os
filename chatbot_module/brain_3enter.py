@@ -1751,13 +1751,13 @@ def generate_3enter_reply(
                                 b_line = "โปรไลฟ์สดวันนี้ 1 แถม 1 ราคา 1,999.- เท่านั้นค่ะพี่ แคปรูปส่งมาได้เลย"
                             elif chat_has_2300 and re.search(r"\b(?:1,?950|2,?400|1,?590)\b|1\s*แถม\s*1", b_line):
                                 b_line = "โปรไลฟ์วันนี้ 2 ตัวแถมฟรีเสื้อ 1 ตัว รวม 3 ชิ้น 2,300 บาทค่ะพี่"
-                            elif not chat_has_1290 and re.search(r"\b(?:1,?290|2,?400|1,?590)\b", b_line):
+                            elif (chat_has_1950 or chat_has_1090 or chat_has_990) and re.search(r"\b(?:1,?290|2,?400|1,?590)\b", b_line):
                                 if chat_has_1950:
                                     b_line = "โปร 1 แถม 1 เหลือ 1,950 โอนส่งฟรี ปลายทาง 2,000 ค่ะพี่"
                                 elif chat_has_1090:
-                                    b_line = "รับ 2 ตัวโปร 2,100 คุ้มกว่าเยอะเลยค่ะพี่"
+                                    b_line = "รุ่นสี่ส่วนตัวละ 1,090 โปร 2 ตัว 2,100 คุ้มกว่าเยอะเลยค่ะพี่"
                                 else:
-                                    b_line = "รับ 2 ตัวไว้สลับใส่ หรือจับคู่เสื้อเข้าเซ็ตไหมคะ มีโปรลดให้ค่ะ"
+                                    b_line = "รุ่นโปร 990 ส่งฟรี EMS รับ 2 ตัวสลับใส่คุ้มกว่าค่ะพี่"
                             safe_bubbles.append(b_line)
                         # Global anti-repeat guard: never repeat any bubble already sent by Page/Bot in last 8 messages!
                         recent_page_8 = [

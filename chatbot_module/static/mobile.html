@@ -1,0 +1,157 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0" />
+<title>Jeans Around AI — สรุปผล</title>
+<style>
+  :root { --bg:#f4f7fb; --card:#fff; --text:#111827; --muted:#6b7280; --blue:#2563eb; --green:#10b981; --border:#e5e7eb; }
+  * { box-sizing:border-box; margin:0; padding:0; font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Noto Sans Thai",sans-serif; }
+  body { background:var(--bg); color:var(--text); padding-bottom:84px; }
+  .wrap { max-width:520px; margin:0 auto; padding:16px; }
+  .top-pill { display:flex; align-items:center; justify-content:center; gap:8px; background:#fff; border:1px solid var(--border); border-radius:999px; padding:8px 16px; width:fit-content; margin:0 auto 18px; font-size:14px; font-weight:600; box-shadow:0 2px 8px rgba(0,0,0,.04); }
+  .dot { width:9px; height:9px; border-radius:50%; background:var(--green); display:inline-block; }
+  .dot.off { background:#ef4444; }
+  h1 { font-size:24px; font-weight:800; margin-bottom:6px; }
+  .sub { font-size:14px; color:var(--muted); line-height:1.5; margin-bottom:14px; }
+  .tabs-range { display:flex; gap:8px; margin-bottom:16px; }
+  .rbtn { border:1px solid var(--border); background:#fff; color:var(--text); padding:7px 14px; border-radius:999px; font-size:13px; font-weight:600; cursor:pointer; }
+  .rbtn.active { background:#e0e7ff; color:var(--blue); border-color:#c7d2fe; }
+  .grid { display:grid; grid-template-columns:1fr 1fr; gap:12px; margin-bottom:12px; }
+  .card { background:var(--card); border-radius:18px; padding:16px; box-shadow:0 2px 10px rgba(15,23,42,.04); border:1px solid #eef2f7; }
+  .card .lbl { font-size:13px; color:var(--muted); margin-bottom:6px; font-weight:500; }
+  .card .val { font-size:26px; font-weight:800; letter-spacing:-.5px; }
+  .card .note { font-size:12px; color:var(--muted); margin-top:4px; }
+  .card .note.good { color:var(--green); font-weight:600; }
+  .section { display:none; }
+  .section.active { display:block; }
+  .list-card { background:#fff; border-radius:16px; padding:12px 14px; margin-bottom:10px; border:1px solid #eef2f7; }
+  .row-between { display:flex; justify-content:space-between; align-items:center; gap:8px; }
+  .badge { font-size:11px; padding:3px 8px; border-radius:999px; background:#e0e7ff; color:var(--blue); font-weight:700; }
+  .badge.won { background:#d1fae5; color:#065f46; }
+  input, textarea { width:100%; padding:10px 12px; border:1px solid var(--border); border-radius:10px; font-size:14px; margin-bottom:8px; }
+  .btn-primary { width:100%; background:var(--blue); color:#fff; border:none; padding:11px; border-radius:12px; font-weight:700; font-size:14px; cursor:pointer; }
+  .nav { position:fixed; bottom:0; left:0; right:0; background:#fff; border-top:1px solid var(--border); display:flex; justify-content:space-around; padding:10px 4px 12px; z-index:50; }
+  .nbtn { background:none; border:none; font-size:12px; color:var(--muted); font-weight:600; display:flex; flex-direction:column; align-items:center; gap:3px; cursor:pointer; }
+  .nbtn.active { color:var(--blue); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="top-pill"><span id="aiDot" class="dot"></span><span id="aiText">AI กำลังตอบลูกค้า</span></div>
+
+  <div id="sec-summary" class="section active">
+    <h1>สรุปผล</h1>
+    <div id="headline" class="sub">กำลังโหลดข้อมูลจริงจากระบบ...</div>
+    <div class="tabs-range">
+      <button class="rbtn" data-d="1" onclick="setDays(1)">วันนี้</button>
+      <button class="rbtn active" data-d="7" onclick="setDays(7)">7 วัน</button>
+      <button class="rbtn" data-d="30" onclick="setDays(30)">30 วัน</button>
+    </div>
+    <div class="grid">
+      <div class="card"><div class="lbl" id="lblSales">ยอดขาย 7 วันล่าสุด</div><div class="val" id="valSales">฿0</div><div class="note good" id="valWinRate">Win Rate 0%</div></div>
+      <div class="card"><div class="lbl" id="lblOrd">ออเดอร์ 7 วันล่าสุด</div><div class="val" id="valOrd">0</div><div class="note" id="valPending">0 รายการโอน</div></div>
+      <div class="card"><div class="lbl">AI ตอบลูกค้า</div><div class="val" id="valAiMsg">0</div><div class="note">ข้อความจริงในระบบ</div></div>
+      <div class="card"><div class="lbl">ส่งต่อแอดมิน</div><div class="val" id="valHandoff">0</div><div class="note">เหตุการณ์จริง</div></div>
+    </div>
+  </div>
+
+  <div id="sec-orders" class="section">
+    <h1 style="margin-bottom:12px;">ออเดอร์ล่าสุด</h1>
+    <div id="ordersList"></div>
+  </div>
+
+  <div id="sec-products" class="section">
+    <h1 style="margin-bottom:10px;">แค็ตตาล็อกสินค้า (SKU)</h1>
+    <div class="list-card">
+      <div style="font-weight:700;margin-bottom:8px;">เพิ่ม / แก้ไขรุ่นสินค้า</div>
+      <input id="pSku" placeholder="รหัส SKU เช่น XRP70" />
+      <input id="pName" placeholder="ชื่อรุ่น เช่น ยีนส์สี่ส่วนปักฉลุ" />
+      <div style="display:flex;gap:8px;">
+        <input id="pPrice" type="number" placeholder="ราคา (บาท)" value="1290" />
+        <input id="pSizes" placeholder="ไซส์" value="M,L,XL,2XL,3XL,4XL" />
+      </div>
+      <input id="pPromo" placeholder="โปร เช่น 2 ตัว 2,400 / เซต 1,590" />
+      <input id="pDesc" placeholder="จุดเด่นสี/ลายปัก (ให้ AI Vision อ่าน)" />
+      <button class="btn-primary" onclick="saveProduct()">บันทึกเข้าสมอง AI</button>
+    </div>
+    <div id="productsList"></div>
+  </div>
+
+  <div id="sec-msgs" class="section">
+    <h1 style="margin-bottom:12px;">แชทล่าสุด</h1>
+    <div id="msgsList"></div>
+  </div>
+</div>
+
+<nav class="nav">
+  <button class="nbtn active" onclick="showTab('summary',this)">📊<span>สรุปผล</span></button>
+  <button class="nbtn" onclick="showTab('orders',this)">🧾<span>ออเดอร์</span></button>
+  <button class="nbtn" onclick="showTab('products',this)">👖<span>สินค้า</span></button>
+  <button class="nbtn" onclick="showTab('msgs',this)">💬<span>ข้อความ</span></button>
+</nav>
+
+<script>
+let curDays = 7;
+const BASE = window.location.pathname.startsWith('/chatbot') ? '/chatbot' : '';
+function fmt(n){ return Number(n||0).toLocaleString('th-TH'); }
+function showTab(name, el){
+  document.querySelectorAll('.section').forEach(s=>s.classList.remove('active'));
+  document.getElementById('sec-'+name).classList.add('active');
+  document.querySelectorAll('.nbtn').forEach(b=>b.classList.remove('active'));
+  if(el) el.classList.add('active');
+  if(name==='products') loadProducts();
+}
+function setDays(d){
+  curDays = d;
+  document.querySelectorAll('.rbtn').forEach(b=>b.classList.toggle('active', Number(b.dataset.d)===d));
+  loadSummary();
+}
+async function loadSummary(){
+  const r = await fetch(`${BASE}/api/mobile-summary?days=${curDays}`);
+  const d = await r.json();
+  const label = curDays===1 ? 'วันนี้' : `${curDays} วันล่าสุด`;
+  document.getElementById('aiDot').className = d.ai_active ? 'dot' : 'dot off';
+  document.getElementById('aiText').textContent = d.ai_active ? 'AI กำลังตอบลูกค้า' : 'AI หยุดชั่วคราว';
+  document.getElementById('headline').textContent = `${label} แอดพาลูกค้ามา ${fmt(d.leads_count)} คน ปิดเป็นออเดอร์ได้ ${fmt(d.orders_count)} ออเดอร์ ยอด ฿${fmt(d.orders_sales)}`;
+  document.getElementById('lblSales').textContent = `ยอดขาย ${label}`;
+  document.getElementById('lblOrd').textContent = `ออเดอร์ ${label}`;
+  document.getElementById('valSales').textContent = `฿${fmt(d.orders_sales)}`;
+  document.getElementById('valWinRate').textContent = `Win Rate ${d.win_rate_pct}%`;
+  document.getElementById('valOrd').textContent = fmt(d.orders_count);
+  document.getElementById('valPending').textContent = `${fmt(d.pending_transfer_count)} รายการโอน`;
+  document.getElementById('valAiMsg').textContent = fmt(d.ai_messages_count);
+  document.getElementById('valHandoff').textContent = fmt(d.handoff_count);
+  document.getElementById('ordersList').innerHTML = (d.recent_orders||[]).map(o=>`
+    <div class="list-card"><div class="row-between"><b>${o.customer_name||'-'}</b><span class="badge won">฿${fmt(o.amount)} (${o.payment_method||'-'})</span></div>
+    <div style="font-size:13px;color:#4b5563;margin-top:4px;">${o.items||'-'} • ${o.phone||'-'}</div></div>`).join('') || '<div class="sub">ยังไม่มีออเดอร์</div>';
+  document.getElementById('msgsList').innerHTML = (d.recent_conversations||[]).map(c=>`
+    <div class="list-card"><div class="row-between"><b>${c.customer_name||c.psid}</b><span class="badge ${c.status==='WON'?'won':''}">${c.status}</span></div>
+    <div style="font-size:12px;color:#6b7280;margin-top:4px;">${c.branch||'ONLINE'} • ล่าสุด ${(c.last_customer_msg_at||'').slice(5,16).replace('T',' ')}</div></div>`).join('');
+}
+async function loadProducts(){
+  const r = await fetch(`${BASE}/api/products`);
+  const d = await r.json();
+  document.getElementById('productsList').innerHTML = (d.products||[]).map(p=>`
+    <div class="list-card"><div class="row-between"><b>${p.sku} — ${p.name}</b><span class="badge">฿${fmt(p.price)}</span></div>
+    <div style="font-size:12px;color:#4b5563;margin-top:4px;">ไซส์: ${p.sizes} | โปร: ${p.promo_text||'-'}</div>
+    <div style="font-size:12px;color:#6b7280;margin-top:2px;">${p.visual_desc||''}</div></div>`).join('');
+}
+async function saveProduct(){
+  const payload = {
+    sku: document.getElementById('pSku').value.trim(),
+    name: document.getElementById('pName').value.trim(),
+    price: Number(document.getElementById('pPrice').value||1290),
+    sizes: document.getElementById('pSizes').value.trim(),
+    promo_text: document.getElementById('pPromo').value.trim(),
+    visual_desc: document.getElementById('pDesc').value.trim(),
+  };
+  if(!payload.sku){ alert('กรุณากรอกรหัส SKU'); return; }
+  await fetch(`${BASE}/api/products`, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(payload)});
+  document.getElementById('pSku').value=''; document.getElementById('pName').value='';
+  loadProducts();
+}
+loadSummary();
+</script>
+</body>
+</html>

@@ -1473,3 +1473,115 @@ async def api_simulate(req: SimulateRequest):
         req.followup_stage,
     )
     return {"grill": grill, "bubbles": bubbles}
+
+
+# ─── MOBILE EXECUTIVE DASHBOARD + LIVE PRODUCT CATALOG (100% REAL FACT DATA) ───
+@app.get("/mobile", response_class=HTMLResponse)
+async def mobile_dashboard_page():
+    mobile_html = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static", "mobile.html")
+    if os.path.exists(mobile_html):
+        with open(mobile_html, "r", encoding="utf-8") as f:
+            return HTMLResponse(f.read())
+    return HTMLResponse("<h3>Mobile Dashboard not found</h3>", status_code=404)
+
+
+@app.get("/api/mobile-summary")
+async def api_mobile_summary(days: int = 7):
+    """100% real fact metrics from live SQLite tables (conversations, orders, grill_logs, messages)."""
+    from db import get_conn
+    days = max(1, min(int(days or 7), 90))
+    bkk_now = datetime.now(BKK_TZ)
+    if days == 1:
+        since_dt = bkk_now.replace(hour=0, minute=0, second=0, microsecond=0)
+    else:
+        since_dt = bkk_now - timedelta(days=days)
+    since_iso = since_dt.astimezone(timezone.utc).isoformat()
+    since_bkk_date = since_dt.strftime("%Y-%m-%d")
+
+    with get_conn() as conn:
+        leads = conn.execute(
+            "SELECT COUNT(*) FROM conversations WHERE last_customer_msg_at >= ?",
+            (since_iso,),
+        ).fetchone()[0]
+        won_convs = conn.execute(
+            "SELECT COUNT(*) FROM conversations WHERE status = 'WON' AND updated_at >= ?",
+            (since_iso,),
+        ).fetchone()[0]
+        ord_row = conn.execute(
+            "SELECT COUNT(*), COALESCE(SUM(amount), 0) FROM orders WHERE created_at >= ? OR created_at >= ?",
+            (since_iso, since_bkk_date),
+        ).fetchone()
+        orders_cnt = int(ord_row[0] or 0)
+        orders_sales = int(ord_row[1] or 0)
+        pending_transfer = conn.execute(
+            "SELECT COUNT(*) FROM orders WHERE payment_method = 'โอน' AND (created_at >= ? OR created_at >= ?)",
+            (since_iso, since_bkk_date),
+        ).fetchone()[0]
+        ai_msgs = conn.execute(
+            "SELECT COUNT(*) FROM messages WHERE sender_role = 'bot' AND created_at >= ?",
+            (since_iso,),
+        ).fetchone()[0]
+        handoffs = conn.execute(
+            "SELECT COUNT(*) FROM grill_logs WHERE decision IN ('HANDOFF_ESCALATE', 'HANDOFF_IMAGE') AND created_at >= ?",
+            (since_iso,),
+        ).fetchone()[0]
+        recent_orders = [
+            dict(r)
+            for r in conn.execute(
+                "SELECT id, customer_name, items, amount, payment_method, phone, created_at FROM orders ORDER BY id DESC LIMIT 20"
+            ).fetchall()
+        ]
+        recent_msgs = [
+            dict(r)
+            for r in conn.execute(
+                "SELECT psid, customer_name, branch, status, last_customer_msg_at, last_bot_msg_at FROM conversations ORDER BY updated_at DESC LIMIT 20"
+            ).fetchall()
+        ]
+    eff_orders = max(orders_cnt, won_convs)
+    win_rate = round((eff_orders / leads * 100.0), 1) if leads > 0 else 0.0
+    return {
+        "ok": True,
+        "days": days,
+        "ai_active": get_bool_setting("auto_pilot_enabled", False) and not get_bool_setting("dry_run_mode", True),
+        "leads_count": leads,
+        "orders_count": eff_orders,
+        "orders_sales": orders_sales,
+        "win_rate_pct": win_rate,
+        "ai_messages_count": ai_msgs,
+        "handoff_count": handoffs,
+        "pending_transfer_count": pending_transfer,
+        "recent_orders": recent_orders,
+        "recent_conversations": recent_msgs,
+    }
+
+
+class ProductCatalogPayload(BaseModel):
+    sku: str
+    name: str
+    price: int = 1290
+    promo_text: str = ""
+    sizes: str = "M,L,XL,2XL,3XL,4XL"
+    colors: str = ""
+    visual_desc: str = ""
+    attachment_id: str = ""
+    active: bool = True
+
+
+@app.get("/api/products")
+async def api_list_products():
+    from db import list_product_catalog
+    return {"ok": True, "products": list_product_catalog()}
+
+
+@app.post("/api/products")
+async def api_upsert_product(req: ProductCatalogPayload):
+    from db import upsert_product_catalog
+    saved = upsert_product_catalog(req.model_dump())
+    return {"ok": True, "product": saved}
+
+
+@app.delete("/api/products/{sku}")
+async def api_delete_product(sku: str):
+    from db import delete_product_catalog
+    return {"ok": delete_product_catalog(sku)}
+
