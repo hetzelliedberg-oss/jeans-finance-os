@@ -22,7 +22,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 chrome.alarms.create("myorder_auto_sync", { periodInMinutes: 15 });
 chrome.alarms.onAlarm.addListener(async (alarm) => {
   if (alarm.name !== "myorder_auto_sync") return;
-  const tabs = await chrome.tabs.query({ url: "https://myorder.ai/*" });
+  const tabs = await chrome.tabs.query({ url: ["https://*.myorder.ai/*", "https://myorder.ai/*"] });
   for (const tab of tabs) {
     if (tab.id) {
       chrome.tabs.sendMessage(tab.id, { type: "TRIGGER_SCRAPE", send_telegram: true }).catch(() => {});
