@@ -2,67 +2,116 @@
 <html lang="th">
 <head>
 <meta charset="UTF-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0" />
-<title>Jeans Around AI — สรุปผล</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1" />
+<title>Jeans Around AI — Command Center</title>
 <style>
-  :root { --bg:#f4f7fb; --card:#fff; --text:#111827; --muted:#6b7280; --blue:#2563eb; --green:#10b981; --border:#e5e7eb; }
-  * { box-sizing:border-box; margin:0; padding:0; font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Noto Sans Thai",sans-serif; }
-  body { background:var(--bg); color:var(--text); padding-bottom:84px; }
-  .wrap { max-width:520px; margin:0 auto; padding:16px; }
-  .top-pill { display:flex; align-items:center; justify-content:center; gap:8px; background:#fff; border:1px solid var(--border); border-radius:999px; padding:8px 16px; width:fit-content; margin:0 auto 18px; font-size:14px; font-weight:600; box-shadow:0 2px 8px rgba(0,0,0,.04); }
-  .dot { width:9px; height:9px; border-radius:50%; background:var(--green); display:inline-block; }
-  .dot.off { background:#ef4444; }
-  h1 { font-size:24px; font-weight:800; margin-bottom:6px; }
-  .sub { font-size:14px; color:var(--muted); line-height:1.5; margin-bottom:14px; }
-  .tabs-range { display:flex; gap:8px; margin-bottom:16px; }
-  .rbtn { border:1px solid var(--border); background:#fff; color:var(--text); padding:7px 14px; border-radius:999px; font-size:13px; font-weight:600; cursor:pointer; }
-  .rbtn.active { background:#e0e7ff; color:var(--blue); border-color:#c7d2fe; }
-  .grid { display:grid; grid-template-columns:1fr 1fr; gap:12px; margin-bottom:12px; }
-  .card { background:var(--card); border-radius:18px; padding:16px; box-shadow:0 2px 10px rgba(15,23,42,.04); border:1px solid #eef2f7; }
-  .card .lbl { font-size:13px; color:var(--muted); margin-bottom:6px; font-weight:500; }
-  .card .val { font-size:26px; font-weight:800; letter-spacing:-.5px; }
-  .card .note { font-size:12px; color:var(--muted); margin-top:4px; }
-  .card .note.good { color:var(--green); font-weight:600; }
-  .section { display:none; }
-  .section.active { display:block; }
-  .list-card { background:#fff; border-radius:16px; padding:12px 14px; margin-bottom:10px; border:1px solid #eef2f7; }
-  .row-between { display:flex; justify-content:space-between; align-items:center; gap:8px; }
-  .badge { font-size:11px; padding:3px 8px; border-radius:999px; background:#e0e7ff; color:var(--blue); font-weight:700; }
-  .badge.won { background:#d1fae5; color:#065f46; }
-  input, textarea { width:100%; padding:10px 12px; border:1px solid var(--border); border-radius:10px; font-size:14px; margin-bottom:8px; }
-  .btn-primary { width:100%; background:var(--blue); color:#fff; border:none; padding:11px; border-radius:12px; font-weight:700; font-size:14px; cursor:pointer; }
-  .nav { position:fixed; bottom:0; left:0; right:0; background:#fff; border-top:1px solid var(--border); display:flex; justify-content:space-around; padding:10px 4px 12px; z-index:50; }
-  .nbtn { background:none; border:none; font-size:12px; color:var(--muted); font-weight:600; display:flex; flex-direction:column; align-items:center; gap:3px; cursor:pointer; }
-  .nbtn.active { color:var(--blue); }
+  * { box-sizing: border-box; margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans Thai", sans-serif; }
+  body { background: #f4f6fb; color: #111827; padding-bottom: 84px; }
+  .wrap { max-width: 560px; margin: 0 auto; padding: 14px; }
+  .topbar { display: flex; justify-content: center; margin-bottom: 12px; }
+  .pill { display: inline-flex; align-items: center; gap: 8px; background: #fff; padding: 7px 15px; border-radius: 999px; box-shadow: 0 2px 8px rgba(0,0,0,.06); font-size: 13px; font-weight: 700; }
+  .dot { width: 9px; height: 9px; border-radius: 50%; background: #16a34a; }
+  .dot.off { background: #ef4444; }
+  h1 { font-size: 23px; font-weight: 800; margin-bottom: 4px; }
+  h2 { font-size: 15px; font-weight: 800; margin: 16px 0 8px; color: #1f2937; }
+  .sub { font-size: 13.5px; color: #4b5563; line-height: 1.45; margin-bottom: 12px; }
+  .tabs-range { display: inline-flex; background: #fff; padding: 4px; border-radius: 999px; gap: 4px; box-shadow: 0 1px 6px rgba(0,0,0,.05); margin-bottom: 14px; }
+  .rbtn { border: 0; background: transparent; padding: 7px 16px; border-radius: 999px; font-size: 13px; font-weight: 700; color: #4b5563; cursor: pointer; }
+  .rbtn.active { background: #dbeafe; color: #1d4ed8; }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .card { background: #fff; border-radius: 16px; padding: 14px; box-shadow: 0 2px 10px rgba(15,23,42,.04); }
+  .card .lbl { font-size: 12px; color: #6b7280; font-weight: 700; margin-bottom: 6px; }
+  .card .val { font-size: 24px; font-weight: 800; color: #0f172a; line-height: 1.1; }
+  .card .note { font-size: 11.5px; color: #6b7280; margin-top: 6px; font-weight: 600; }
+  .good { color: #16a34a !important; }
+  .bad { color: #dc2626 !important; }
+  .section { display: none; }
+  .section.active { display: block; }
+  .list-card { background: #fff; border-radius: 14px; padding: 12px 14px; margin-bottom: 9px; box-shadow: 0 1px 6px rgba(15,23,42,.04); }
+  .row-between { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+  .badge { font-size: 11px; font-weight: 700; padding: 3px 8px; border-radius: 999px; background: #eff6ff; color: #1d4ed8; white-space: nowrap; }
+  .badge.won { background: #dcfce7; color: #15803d; }
+  .badge.bleed { background: #fee2e2; color: #b91c1c; }
+  .btn-sm { border: 0; background: #1d4ed8; color: #fff; padding: 6px 11px; border-radius: 8px; font-size: 12px; font-weight: 700; cursor: pointer; white-space: nowrap; }
+  .btn-sm:disabled { background: #9ca3af; }
+  input, textarea { width: 100%; padding: 9px 11px; border: 1px solid #d1d5db; border-radius: 10px; font-size: 13.5px; margin-bottom: 8px; }
+  .btn-primary { width: 100%; border: 0; background: #1d4ed8; color: #fff; padding: 11px; border-radius: 10px; font-size: 14px; font-weight: 700; cursor: pointer; }
+  .nav { position: fixed; bottom: 0; left: 0; right: 0; background: #fff; border-top: 1px solid #e5e7eb; display: flex; justify-content: space-around; padding: 8px 0 12px; z-index: 50; }
+  .nbtn { border: 0; background: transparent; color: #6b7280; font-size: 11px; font-weight: 700; display: flex; flex-direction: column; align-items: center; gap: 2px; cursor: pointer; }
+  .nbtn.active { color: #1d4ed8; }
 </style>
 </head>
 <body>
 <div class="wrap">
-  <div class="top-pill"><span id="aiDot" class="dot"></span><span id="aiText">AI กำลังตอบลูกค้า</span></div>
+  <div class="topbar">
+    <div class="pill"><span id="aiDot" class="dot"></span><span id="aiText">AI กำลังตอบลูกค้า</span></div>
+  </div>
 
+  <!-- TAB 1: REAL MONEY & ROAS COMMAND CENTER -->
   <div id="sec-summary" class="section active">
-    <h1>สรุปผล</h1>
-    <div id="headline" class="sub">กำลังโหลดข้อมูลจริงจากระบบ...</div>
+    <h1>Command Center (เลขจริง 100%)</h1>
+    <div id="headline" class="sub">กำลังดึงยอดขายจริง + ค่าแอด Meta สด...</div>
     <div class="tabs-range">
-      <button class="rbtn" data-d="1" onclick="setDays(1)">วันนี้</button>
-      <button class="rbtn active" data-d="7" onclick="setDays(7)">7 วัน</button>
+      <button class="rbtn active" data-d="1" onclick="setDays(1)">วันนี้</button>
+      <button class="rbtn" data-d="7" onclick="setDays(7)">7 วัน</button>
       <button class="rbtn" data-d="30" onclick="setDays(30)">30 วัน</button>
     </div>
     <div class="grid">
-      <div class="card"><div class="lbl" id="lblSales">ยอดขาย 7 วันล่าสุด</div><div class="val" id="valSales">฿0</div><div class="note good" id="valWinRate">Win Rate 0%</div></div>
-      <div class="card"><div class="lbl" id="lblOrd">ออเดอร์ 7 วันล่าสุด</div><div class="val" id="valOrd">0</div><div class="note" id="valPending">0 รายการโอน</div></div>
-      <div class="card"><div class="lbl">AI ตอบลูกค้า</div><div class="val" id="valAiMsg">0</div><div class="note">ข้อความจริงในระบบ</div></div>
-      <div class="card"><div class="lbl">ส่งต่อแอดมิน</div><div class="val" id="valHandoff">0</div><div class="note">เหตุการณ์จริง</div></div>
+      <div class="card">
+        <div class="lbl" id="lblSales">ยอดขายออนไลน์</div>
+        <div class="val" id="valSales">฿0</div>
+        <div class="note good" id="valGrowth">-</div>
+      </div>
+      <div class="card">
+        <div class="lbl">ROAS จริง (Meta สด)</div>
+        <div class="val" id="valRoas">0x</div>
+        <div class="note" id="valSpend">ค่าแอด ฿0 • CPR ฿0</div>
+      </div>
+      <div class="card">
+        <div class="lbl" id="lblOrd">ออเดอร์ / Win Rate จริง</div>
+        <div class="val" id="valOrd">0</div>
+        <div class="note" id="valWinRate">Win 0% (จากทัก Meta จริง)</div>
+      </div>
+      <div class="card">
+        <div class="lbl">ยอดเฉลี่ย/บิล (AOV อัพเซล)</div>
+        <div class="val" id="valAov">฿0</div>
+        <div class="note" id="valPending">โอน 0 รายการ</div>
+      </div>
     </div>
+
+    <h2>🔥 แอดตัวไหนทำเงิน / ตัวไหนดูดเงิน (สดจาก Meta)</h2>
+    <div id="campaignsList"><div class="sub">กำลังโหลดแคมเปญ...</div></div>
   </div>
 
+  <!-- TAB 2: HOT LEADS 1-CLICK FOLLOW-UP + REAL ORDERS -->
   <div id="sec-orders" class="section">
-    <h1 style="margin-bottom:12px;">ออเดอร์ล่าสุด</h1>
+    <h1>⚡ ปิดบิลด่วน & ออเดอร์จริง</h1>
+    <div class="sub">กดปุ่ม <b>⚡ ยิง Follow</b> เพื่อสั่ง AI ปิดการขาย + อัพเซลลูกค้าคนนั้นทันที</div>
+    <h2>ลูกค้ายังไม่ปิดบิล (Hot Leads)</h2>
+    <div id="hotLeadsList"></div>
+    <h2>🧾 ออเดอร์ออนไลน์จริงล่าสุด 20 รายการ</h2>
     <div id="ordersList"></div>
   </div>
 
+  <!-- TAB 3: 1-CLICK AI BRAIN TRAINER + SKU CATALOG -->
+  <div id="sec-train" class="section">
+    <h1>🧠 สอนสมอง AI (แก้คำตอบถาวร)</h1>
+    <div class="sub">เจอ AI ตอบไม่ดี พิมพ์สอนตรงนี้ -> มีผลทันทีในแชทถัดไป (Priority สูงสุด)</div>
+    <div class="list-card">
+      <input id="tTopic" placeholder="หัวข้อ เช่น ลูกค้าถามโปร 2 ตัว / ลูกค้าถามผ้ายืดไหม" />
+      <input id="tCust" placeholder="ตัวอย่างคำถามลูกค้า เช่น ซื้อ 2 ตัวลดไหม" />
+      <input id="tE1" placeholder="Enter 1 (คำตอบที่อยากให้ AI ตอบ)" />
+      <input id="tE2" placeholder="Enter 2 (อัพเซล / ปิดการขาย)" />
+      <input id="tE3" placeholder="Enter 3 (คำถามปิดบิล เช่น รับโอนหรือปลายทางดีคะ)" />
+      <button class="btn-primary" onclick="saveRule()">บันทึกสอนเข้าสมอง AI ทันที</button>
+    </div>
+    <h2>กฎที่สมอง AI กำลังใช้อยู่</h2>
+    <div id="rulesList"></div>
+  </div>
+
+  <!-- TAB 4: LIVE PRODUCT CATALOG (13 SKUs) -->
   <div id="sec-products" class="section">
-    <h1 style="margin-bottom:10px;">แค็ตตาล็อกสินค้า (SKU)</h1>
+    <h1>👖 แค็ตตาล็อกสินค้า (ล็อกราคา AI)</h1>
     <div class="list-card">
       <div style="font-weight:700;margin-bottom:8px;">เพิ่ม / แก้ไขรุ่นสินค้า</div>
       <input id="pSku" placeholder="รหัส SKU เช่น XRP70" />
@@ -77,22 +126,17 @@
     </div>
     <div id="productsList"></div>
   </div>
-
-  <div id="sec-msgs" class="section">
-    <h1 style="margin-bottom:12px;">แชทล่าสุด</h1>
-    <div id="msgsList"></div>
-  </div>
 </div>
 
 <nav class="nav">
-  <button class="nbtn active" onclick="showTab('summary',this)">📊<span>สรุปผล</span></button>
-  <button class="nbtn" onclick="showTab('orders',this)">🧾<span>ออเดอร์</span></button>
+  <button class="nbtn active" onclick="showTab('summary',this)">📊<span>ROAS จริง</span></button>
+  <button class="nbtn" onclick="showTab('orders',this)">⚡<span>ปิดบิล</span></button>
+  <button class="nbtn" onclick="showTab('train',this)">🧠<span>สอน AI</span></button>
   <button class="nbtn" onclick="showTab('products',this)">👖<span>สินค้า</span></button>
-  <button class="nbtn" onclick="showTab('msgs',this)">💬<span>ข้อความ</span></button>
 </nav>
 
 <script>
-let curDays = 7;
+let curDays = 1;
 const BASE = window.location.pathname.startsWith('/chatbot') ? '/chatbot' : '';
 function fmt(n){ return Number(n||0).toLocaleString('th-TH'); }
 function showTab(name, el){
@@ -107,6 +151,32 @@ function setDays(d){
   document.querySelectorAll('.rbtn').forEach(b=>b.classList.toggle('active', Number(b.dataset.d)===d));
   loadSummary();
 }
+async function fireFollowup(psid, btn){
+  btn.disabled = true; btn.textContent = 'กำลังส่ง...';
+  try {
+    const r = await fetch(`${BASE}/api/mobile-followup/${psid}`, {method:'POST'});
+    const d = await r.json();
+    const dec = (d.result||{}).decision || 'DONE';
+    btn.textContent = dec === 'SEND' ? '✅ ส่งแล้ว' : `ℹ️ ${dec}`;
+  } catch(e) {
+    btn.textContent = '❌ ผิดพลาด';
+    btn.disabled = false;
+  }
+}
+async function saveRule(){
+  const payload = {
+    topic: document.getElementById('tTopic').value.trim(),
+    customer_example: document.getElementById('tCust').value.trim(),
+    enter1: document.getElementById('tE1').value.trim(),
+    enter2: document.getElementById('tE2').value.trim(),
+    enter3: document.getElementById('tE3').value.trim(),
+  };
+  if(!payload.enter1){ alert('กรุณากรอก Enter 1 ที่อยากให้ AI ตอบ'); return; }
+  await fetch(`${BASE}/api/mobile-train-rule`, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(payload)});
+  alert('บันทึกเข้าสมอง AI แล้ว! มีผลทันทีในแชทถัดไป');
+  ['tTopic','tCust','tE1','tE2','tE3'].forEach(id=>document.getElementById(id).value='');
+  loadSummary();
+}
 async function loadSummary(){
   try {
     const r = await fetch(`${BASE}/api/mobile-summary?days=${curDays}`);
@@ -115,30 +185,56 @@ async function loadSummary(){
     const label = curDays===1 ? 'วันนี้' : `${curDays} วันล่าสุด`;
     document.getElementById('aiDot').className = d.ai_active ? 'dot' : 'dot off';
     document.getElementById('aiText').textContent = d.ai_active ? 'AI กำลังตอบลูกค้า' : 'AI หยุดชั่วคราว';
-    document.getElementById('headline').textContent = `${label} แอดพาลูกค้ามา ${fmt(d.leads_count)} คน ปิดเป็นออเดอร์ได้ ${fmt(d.orders_count)} ออเดอร์ ยอด ฿${fmt(d.orders_sales)}`;
-    document.getElementById('lblSales').textContent = `ยอดขาย ${label}`;
-    document.getElementById('lblOrd').textContent = `ออเดอร์ ${label}`;
+    document.getElementById('headline').textContent = `${label} แอดพาลูกค้ามาจริง ${fmt(d.leads_count)} คน (ค่าแอด ฿${fmt(d.ad_spend)}) ปิดได้ ${fmt(d.orders_count)} ออเดอร์ ยอด ฿${fmt(d.orders_sales)}`;
+    document.getElementById('lblSales').textContent = `ยอดขายออนไลน์ (${label})`;
     document.getElementById('valSales').textContent = `฿${fmt(d.orders_sales)}`;
-    const wrEl = document.getElementById('valWinRate');
-    if (d.growth_pct !== null && d.growth_pct !== undefined) {
+    const gEl = document.getElementById('valGrowth');
+    if(d.growth_pct !== null && d.growth_pct !== undefined){
       const sign = d.growth_pct >= 0 ? '+' : '';
-      wrEl.textContent = `${sign}${d.growth_pct}% จาก ${curDays===1?'เมื่อวาน':curDays+' วันก่อน'} • Win ${d.win_rate_pct}%`;
-      wrEl.style.color = d.growth_pct >= 0 ? '#16a34a' : '#dc2626';
-    } else {
-      wrEl.textContent = `Win Rate ${d.win_rate_pct}%`;
-    }
-    document.getElementById('valOrd').textContent = fmt(d.orders_count);
-    document.getElementById('valPending').textContent = `${fmt(d.pending_transfer_count)} รายการโอน`;
-    document.getElementById('valAiMsg').textContent = fmt(d.ai_messages_count);
-    document.getElementById('valHandoff').textContent = fmt(d.handoff_count);
+      gEl.textContent = `${sign}${d.growth_pct}% จากช่วงก่อนหน้า`;
+      gEl.className = 'note ' + (d.growth_pct >= 0 ? 'good' : 'bad');
+    } else { gEl.textContent = 'ยอดจริงจากระบบออเดอร์'; }
+
+    const roasEl = document.getElementById('valRoas');
+    roasEl.textContent = `${d.roas}x`;
+    roasEl.className = 'val ' + (d.roas >= 3.0 ? 'good' : (d.roas > 0 && d.roas < 2.0 ? 'bad' : ''));
+    document.getElementById('valSpend').textContent = `ค่าแอด ฿${fmt(d.ad_spend)} • CPR ฿${d.cpr}`;
+    document.getElementById('valOrd').textContent = `${fmt(d.orders_count)} บิล`;
+    document.getElementById('valWinRate').textContent = `Win จริง ${d.win_rate_pct}% (จาก ${fmt(d.leads_count)} ทัก)`;
+    document.getElementById('valAov').textContent = `฿${fmt(d.aov)}`;
+    document.getElementById('valPending').textContent = `โอน ${fmt(d.pending_transfer_count)} รายการ • เป้าอัพเซล ≥ ฿1,500`;
+
+    document.getElementById('campaignsList').innerHTML = (d.campaigns||[]).map(c=>`
+      <div class="list-card">
+        <div class="row-between">
+          <b style="font-size:13px;">${c.name}</b>
+          <span class="badge ${c.flag==='BLEEDER'?'bleed':(c.flag==='WINNER'?'won':'')}">${c.flag==='BLEEDER'?'🔥 ดูดเงิน':(c.flag==='WINNER'?'✅ ทำเงิน':'ปกติ')}</span>
+        </div>
+        <div style="font-size:12px;color:#4b5563;margin-top:4px;">ใช้ไป <b>฿${fmt(c.spend)}</b> • ทัก <b>${c.leads}</b> • CPR <b>฿${c.cpr}</b></div>
+      </div>`).join('') || '<div class="sub">ยังไม่มีข้อมูลแคมเปญ</div>';
+
+    document.getElementById('hotLeadsList').innerHTML = (d.hot_leads||[]).map(h=>`
+      <div class="list-card">
+        <div class="row-between">
+          <b>${h.customer_name||h.psid} <span class="badge">${h.branch||'ONLINE'}</span></b>
+          <button class="btn-sm" onclick="fireFollowup('${h.psid}',this)">⚡ ยิง Follow</button>
+        </div>
+        <div style="font-size:12.5px;color:#111827;margin-top:4px;">ลูกค้า: ${(h.last_cust_text||'-').slice(0,80)}</div>
+        <div style="font-size:11.5px;color:#6b7280;margin-top:2px;">AI ล่าสุด: ${(h.last_bot_text||'-').slice(0,80)}</div>
+      </div>`).join('') || '<div class="sub">ไม่มีแชทค้างปิดบิล</div>';
+
     document.getElementById('ordersList').innerHTML = (d.recent_orders||[]).map(o=>`
       <div class="list-card"><div class="row-between"><b>${o.customer_name||'-'}</b><span class="badge won">฿${fmt(o.amount)} (${o.payment_method||'-'})</span></div>
-      <div style="font-size:13px;color:#4b5563;margin-top:4px;">${o.items||'-'} • ${o.phone||'-'}</div></div>`).join('') || '<div class="sub">ยังไม่มีออเดอร์</div>';
-    document.getElementById('msgsList').innerHTML = (d.recent_conversations||[]).map(c=>`
-      <div class="list-card"><div class="row-between"><b>${c.customer_name||c.psid}</b><span class="badge ${c.status==='WON'?'won':''}">${c.status}</span></div>
-      <div style="font-size:12px;color:#6b7280;margin-top:4px;">${c.branch||'ONLINE'} • ล่าสุด ${(c.last_customer_msg_at||'').slice(5,16).replace('T',' ')}</div></div>`).join('') || '<div class="sub">ยังไม่มีแชทล่าสุด</div>';
+      <div style="font-size:12.5px;color:#4b5563;margin-top:4px;">${o.items||'-'} • ${o.phone||'-'}</div></div>`).join('') || '<div class="sub">ยังไม่มีออเดอร์</div>';
+
+    document.getElementById('rulesList').innerHTML = (d.learned_rules||[]).map(r=>`
+      <div class="list-card">
+        <div class="row-between"><b>${r.topic}</b><span class="badge won">Priority ${r.win_count}</span></div>
+        <div style="font-size:12px;color:#4b5563;margin-top:4px;">ถาม: ${r.customer_example||'-'}</div>
+        <div style="font-size:12px;color:#1d4ed8;margin-top:2px;">ตอบ: ${r.enter1||r.admin_reply_example||'-'}</div>
+      </div>`).join('') || '<div class="sub">ยังไม่มีกฎที่สอนเพิ่ม</div>';
   } catch (err) {
-    document.getElementById('headline').textContent = `โหลดข้อมูลไม่สำเร็จ (${err.message}) — กดรีเฟรชใหม่อีกครั้ง`;
+    document.getElementById('headline').textContent = `โหลดข้อมูลไม่สำเร็จ (${err.message})`;
   }
 }
 async function loadProducts(){

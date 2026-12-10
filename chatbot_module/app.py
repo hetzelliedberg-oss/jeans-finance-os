@@ -1541,11 +1541,86 @@ async def mobile_dashboard_page():
     raise HTTPException(status_code=404, detail="Mobile Dashboard not found")
 
 
+_META_ADS_CACHE: Dict[int, Dict[str, Any]] = {}
+
+
+def _fetch_real_meta_ads_stats(days: int) -> Dict[str, Any]:
+    """Fetch 100% real Meta Ads spend, messaging leads, CPR, and top campaigns (cached 120s)."""
+    import time as _t
+    import requests as _req
+
+    now_ts = _t.time()
+    cached = _META_ADS_CACHE.get(days)
+    if cached and (now_ts - cached.get("_ts", 0)) < 120:
+        return cached
+
+    tok = meta_client.get_user_token()
+    ad_acct = meta_client.ad_account_id or "act_703804833399837"
+    preset = "today" if days == 1 else ("last_7d" if days <= 7 else "last_30d")
+    out: Dict[str, Any] = {"_ts": now_ts, "ad_spend": 0.0, "meta_leads": 0, "cpr": 0.0, "campaigns": []}
+    if not tok:
+        return out
+    try:
+        r = _req.get(
+            f"https://graph.facebook.com/v21.0/{ad_acct}/insights",
+            params={"date_preset": preset, "fields": "spend,actions", "access_token": tok},
+            timeout=10,
+        )
+        if r.ok:
+            row = (r.json().get("data") or [{}])[0]
+            spend = float(row.get("spend") or 0)
+            leads = 0
+            for a in (row.get("actions") or []):
+                if a.get("action_type") == "onsite_conversion.messaging_conversation_started_7d":
+                    leads = int(float(a.get("value") or 0))
+            out["ad_spend"] = round(spend, 2)
+            out["meta_leads"] = leads
+            out["cpr"] = round(spend / leads, 1) if leads > 0 else 0.0
+
+        rc = _req.get(
+            f"https://graph.facebook.com/v21.0/{ad_acct}/insights",
+            params={
+                "date_preset": preset,
+                "level": "campaign",
+                "fields": "campaign_name,spend,actions",
+                "limit": 25,
+                "access_token": tok,
+            },
+            timeout=10,
+        )
+        if rc.ok:
+            camps = []
+            for crow in (rc.json().get("data") or []):
+                csp = float(crow.get("spend") or 0)
+                if csp < 50:
+                    continue
+                cl = 0
+                for a in (crow.get("actions") or []):
+                    if a.get("action_type") == "onsite_conversion.messaging_conversation_started_7d":
+                        cl = int(float(a.get("value") or 0))
+                ccpr = round(csp / cl, 1) if cl > 0 else round(csp, 1)
+                flag = "BLEEDER" if (csp >= 350 and (cl == 0 or ccpr >= 120)) else ("WINNER" if (cl >= 3 and ccpr <= 80) else "OK")
+                camps.append({
+                    "name": crow.get("campaign_name") or "-",
+                    "spend": round(csp, 0),
+                    "leads": cl,
+                    "cpr": ccpr,
+                    "flag": flag,
+                })
+            camps.sort(key=lambda x: x["spend"], reverse=True)
+            out["campaigns"] = camps[:8]
+    except Exception as e:
+        logger.warning("Meta ads stats fetch error: %s", e)
+
+    _META_ADS_CACHE[days] = out
+    return out
+
+
 @app.get("/api/mobile-summary")
 async def api_mobile_summary(days: int = 7):
-    """100% real fact metrics from live SQLite tables (chatbot.db + finance_hub.db)."""
+    """100% real fact Owner Command Center: Meta Ads real spend/leads/ROAS + finance_hub.db orders + actionable hot leads."""
     import sqlite3
-    from db import get_conn
+    from db import get_conn, list_learned_patterns
     days = max(1, min(int(days or 7), 90))
     bkk_now = datetime.now(BKK_TZ)
     if days == 1:
@@ -1558,8 +1633,10 @@ async def api_mobile_summary(days: int = 7):
     since_bkk_date = since_dt.strftime("%Y-%m-%d")
     prev_bkk_date = prev_since_dt.strftime("%Y-%m-%d")
 
+    meta_stats = await asyncio.to_thread(_fetch_real_meta_ads_stats, days)
+
     with get_conn() as conn:
-        leads = conn.execute(
+        db_leads = conn.execute(
             "SELECT COUNT(*) FROM conversations WHERE last_customer_msg_at >= ?",
             (since_bkk_iso,),
         ).fetchone()[0]
@@ -1594,9 +1671,23 @@ async def api_mobile_summary(days: int = 7):
         recent_msgs = [
             dict(r)
             for r in conn.execute(
-                "SELECT psid, customer_name, branch, status, last_customer_msg_at, last_bot_msg_at FROM conversations ORDER BY updated_at DESC LIMIT 20"
+                "SELECT psid, customer_name, branch, status, last_customer_msg_at, last_bot_msg_at FROM conversations ORDER BY updated_at DESC LIMIT 25"
             ).fetchall()
         ]
+        # Hot/warm unclosed leads with their actual last customer message (for 1-Click Follow-Up)
+        hot_rows = conn.execute(
+            """
+            SELECT c.psid, c.customer_name, c.branch, c.status, c.last_customer_msg_at,
+                   (SELECT m.text FROM messages m WHERE m.psid = c.psid AND m.sender_role = 'customer' ORDER BY m.created_at DESC LIMIT 1) AS last_cust_text,
+                   (SELECT m.text FROM messages m WHERE m.psid = c.psid AND m.sender_role = 'bot' ORDER BY m.created_at DESC LIMIT 1) AS last_bot_text
+            FROM conversations c
+            WHERE c.status NOT IN ('WON', 'BLACKLISTED', 'CLOSED_GRACEFULLY')
+              AND c.last_customer_msg_at IS NOT NULL
+            ORDER BY c.last_customer_msg_at DESC
+            LIMIT 15
+            """
+        ).fetchall()
+        hot_leads = [dict(r) for r in hot_rows]
 
     # Merge persistent real online orders from finance_hub.db (survives Render restarts)
     fin_orders_cnt = 0
@@ -1657,19 +1748,24 @@ async def api_mobile_summary(days: int = 7):
     eff_orders = max(fin_orders_cnt, cb_orders_cnt, won_convs)
     eff_sales = max(fin_orders_sales, cb_orders_sales)
     eff_transfer = max(fin_transfer, cb_transfer)
-    recent_orders = cb_recent_orders if cb_recent_orders else fin_recent_orders
-    if leads > 0 and eff_orders <= leads:
-        win_rate = round((eff_orders / leads * 100.0), 1)
-    elif leads > 0 and won_convs > 0:
-        win_rate = round(min(100.0, won_convs / leads * 100.0), 1)
-    else:
-        win_rate = 0.0
+    real_leads = int(meta_stats.get("meta_leads") or 0) or int(db_leads or 0)
+    ad_spend = float(meta_stats.get("ad_spend") or 0)
+    roas = round(eff_sales / ad_spend, 2) if ad_spend > 0 else 0.0
+    aov = int(round(eff_sales / eff_orders)) if eff_orders > 0 else 0
+    win_rate = round(min(100.0, (eff_orders / real_leads * 100.0)), 1) if real_leads > 0 else 0.0
     growth_pct = round(((eff_sales - fin_prev_sales) / fin_prev_sales * 100.0), 1) if fin_prev_sales > 0 else None
+    recent_orders = cb_recent_orders if cb_recent_orders else fin_recent_orders
+    rules = list_learned_patterns()[:12]
+
     return {
         "ok": True,
         "days": days,
         "ai_active": get_bool_setting("auto_pilot_enabled", False) and not get_bool_setting("dry_run_mode", True),
-        "leads_count": leads,
+        "leads_count": real_leads,
+        "ad_spend": int(round(ad_spend)),
+        "cpr": meta_stats.get("cpr", 0.0),
+        "roas": roas,
+        "aov": aov,
         "orders_count": eff_orders,
         "orders_sales": eff_sales,
         "growth_pct": growth_pct,
@@ -1677,9 +1773,47 @@ async def api_mobile_summary(days: int = 7):
         "ai_messages_count": ai_msgs,
         "handoff_count": handoffs,
         "pending_transfer_count": eff_transfer,
+        "campaigns": meta_stats.get("campaigns", []),
+        "hot_leads": hot_leads,
+        "learned_rules": rules,
         "recent_orders": recent_orders,
         "recent_conversations": recent_msgs,
     }
+
+
+class TrainRulePayload(BaseModel):
+    topic: str
+    customer_example: str
+    enter1: str
+    enter2: str = ""
+    enter3: str = ""
+    branch: str = "ONLINE"
+
+
+@app.post("/api/mobile-train-rule")
+async def api_mobile_train_rule(req: TrainRulePayload):
+    """Owner 1-Click AI Brain Trainer: saves high-priority rule into learned_patterns used on EVERY reply."""
+    from db import upsert_learned_pattern
+    topic = req.topic.strip() or "OWNER_RULE"
+    upsert_learned_pattern(
+        topic=topic,
+        branch=(req.branch or "ONLINE").strip().upper(),
+        customer_intent="OWNER_TRAINED",
+        customer_example=req.customer_example.strip(),
+        admin_reply_example=" | ".join(x for x in (req.enter1.strip(), req.enter2.strip(), req.enter3.strip()) if x),
+        enter1=req.enter1.strip(),
+        enter2=req.enter2.strip(),
+        enter3=req.enter3.strip(),
+        win_count=50,
+    )
+    return {"ok": True, "topic": topic}
+
+
+@app.post("/api/mobile-followup/{psid}")
+async def api_mobile_followup(psid: str):
+    """Owner 1-Click Follow-Up trigger for a specific unclosed lead."""
+    res = await _process_single_conversation(psid, trigger_type="FOLLOWUP", is_followup=True)
+    return {"ok": True, "result": res}
 
 
 class ProductCatalogPayload(BaseModel):
