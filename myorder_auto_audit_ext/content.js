@@ -82,8 +82,16 @@
     });
   }
 
-  function clickNextPage() {
+  function clickNextPage(nextPageNum) {
     const btns = Array.from(document.querySelectorAll("button, a, li"));
+    // 1. Exact numbered pagination button (e.g. "2", "3", "4", "5") — works even when '>' is an SVG icon!
+    for (const b of btns) {
+      if ((b.innerText || "").trim() === String(nextPageNum) && !b.disabled && !String(b.className).includes("disabled")) {
+        b.click();
+        return true;
+      }
+    }
+    // 2. Fallback to '>' / '›' / aria-label next
     for (const b of btns) {
       const t = (b.innerText || "").trim();
       const aria = (b.getAttribute("aria-label") || "").toLowerCase();
@@ -95,7 +103,7 @@
     return false;
   }
 
-  async function waitForTableRows(maxWaitMs = 15000) {
+  async function waitForTableRows(maxWaitMs = 18000) {
     const start = Date.now();
     while (Date.now() - start < maxWaitMs) {
       if (document.querySelectorAll("table tbody tr").length > 0) return true;
@@ -105,12 +113,13 @@
   }
 
   async function autoSweepPages(maxPages = 5, sendTelegram = false) {
-    if (sweeping) return;
+    if (sweeping) return 0;
     sweeping = true;
     const badge = ensureBadge();
     let totalSent = 0;
     try {
-      await waitForTableRows(15000);
+      const ready = await waitForTableRows(18000);
+      if (!ready) return 0;
       for (let p = 1; p <= maxPages; p++) {
         const orders = extractOrdersFromTable();
         if (orders.length) {
@@ -120,12 +129,13 @@
           totalSent += orders.length;
         }
         if (p < maxPages) {
-          if (!clickNextPage()) break;
-          await sleep(1800);
+          if (!clickNextPage(p + 1)) break;
+          await sleep(2200);
         }
       }
       badge.style.background = "#15803d";
-      badge.textContent = `✅ Audit v2 ซิงก์แล้ว ${totalSent} บิล (Auto ทุก 10 นาที)`;
+      badge.textContent = `✅ Audit v2.1 ซิงก์แล้ว ${totalSent} บิล (Auto ทุก 10 นาที)`;
+      return totalSent;
     } finally {
       sweeping = false;
     }
@@ -151,9 +161,12 @@
     }
   }
 
-  chrome.runtime.onMessage.addListener((msg) => {
+  chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     if (msg && msg.type === "BG_SWEEP_NOW") {
-      autoSweepPages(msg.max_pages || 5, Boolean(msg.send_telegram));
+      autoSweepPages(msg.max_pages || 5, Boolean(msg.send_telegram)).then((cnt) => {
+        sendResponse({ ok: true, count: cnt });
+      });
+      return true;
     }
   });
 
