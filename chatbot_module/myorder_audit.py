@@ -254,12 +254,22 @@ def _load_telegram_orders(date_from: str, date_to: str) -> List[Dict[str, Any]]:
                 if any(k in ln for k in ("จำนวน", "AR", "XRP", "XP", "JA", "JN")):
                     sku_line = ln.strip()[:70]
                     break
+            # Extract REAL recipient name & FB name from raw_text so we NEVER show 'เก่า**'
+            real_name = (r["customer_name"] or "").strip()
+            m_real = re.search(r"ชื่อ\s*[:：]\s*([^\n]+)", raw)
+            if m_real and len(m_real.group(1).strip()) >= 2:
+                real_name = m_real.group(1).strip()
+            m_fb = re.search(r"(?:facebook|fb)\s*[:：]\s*([^\n]+)", raw, re.I)
+            fb_str = m_fb.group(1).strip() if m_fb else ""
+            if (not real_name or "เก่า" in real_name) and fb_str:
+                real_name = fb_str
+            display_name = f"{real_name} (FB: {fb_str})" if (fb_str and fb_str.lower() not in real_name.lower()) else (real_name or r["sender_name"] or "-")
             out.append(
                 {
                     "id": r["id"],
                     "order_date": r["order_date"],
-                    "customer_name": (r["customer_name"] or r["sender_name"] or "-").strip(),
-                    "norm_name": _norm_name(r["customer_name"] or ""),
+                    "customer_name": display_name,
+                    "norm_name": _norm_name(real_name or fb_str),
                     "phone": ph,
                     "amount": int(round(float(r["total_sales"] or 0))),
                     "payment_method": _norm_payment(r["payment_method"] or ""),
@@ -445,12 +455,17 @@ def run_audit_factory(date_from: str, date_to: str) -> Dict[str, Any]:
                 }
             )
 
-    # Scan MyOrder rows inside [date_from, date_to] for shipping & money collection red flags
+    # Scan MyOrder rows inside [date_from, date_to] for shipping, money collection & EXTRA/EXCHANGE red flags
     stuck_printed: List[Dict[str, Any]] = []
     no_tracking_ghost: List[Dict[str, Any]] = []
     cod_unpaid_overdue: List[Dict[str, Any]] = []
     returned_or_cancelled: List[Dict[str, Any]] = []
+    extra_in_myorder: List[Dict[str, Any]] = []
+    exchange_1baht: List[Dict[str, Any]] = []
     my_in_range = 0
+
+    tg_phones_set = {p["phone"] for p in tg_rows if p["phone"]}
+    tg_names_set = {p["norm_name"] for p in tg_rows if p["norm_name"]}
 
     for m in my_rows:
         md_str = m.get("order_date") or ""
@@ -466,6 +481,7 @@ def run_audit_factory(date_from: str, date_to: str) -> Dict[str, Any]:
         ps = m.get("parcel_status") or ""
         pay_st = m.get("payment_status") or ""
         trk = m.get("tracking_no") or ""
+        amt_m = int(m.get("amount") or 0)
         md_obj = _parse_date_obj(md_str)
         age_days = (now_dt.date() - md_obj).days if md_obj else 0
 
@@ -478,6 +494,12 @@ def run_audit_factory(date_from: str, date_to: str) -> Dict[str, Any]:
 
         if age_days >= 4 and "รอชำระเงิน" in pay_st and m.get("payment_method") == "ปลายทาง":
             cod_unpaid_overdue.append(m)
+
+        # Reverse audit (MyOrder -> Telegram): catch 1-baht free exchanges/reships & extra MyOrder bills not in TG!
+        if 0 < amt_m <= 50:
+            exchange_1baht.append(m)
+        elif m.get("phone") and m["phone"] not in tg_phones_set and _norm_name(m.get("customer_name") or "") not in tg_names_set:
+            extra_in_myorder.append(m)
 
     tg_cnt = len(tg_rows)
     tg_sales = sum(p["amount"] for p in tg_rows)
@@ -513,6 +535,8 @@ def run_audit_factory(date_from: str, date_to: str) -> Dict[str, Any]:
             "returned_or_cancelled": len(returned_or_cancelled),
             "split_shipments": len(split_shipments),
             "exact_dups_tg": len(exact_dups_tg),
+            "exchange_1baht": len(exchange_1baht),
+            "extra_in_myorder": len(extra_in_myorder),
         },
         "buckets": {
             "paid_not_shipped": paid_not_shipped[:60],
@@ -524,6 +548,8 @@ def run_audit_factory(date_from: str, date_to: str) -> Dict[str, Any]:
             "returned_or_cancelled": returned_or_cancelled[:60],
             "split_shipments": split_shipments[:60],
             "exact_dups_tg": exact_dups_tg[:40],
+            "exchange_1baht": exchange_1baht[:60],
+            "extra_in_myorder": extra_in_myorder[:60],
         },
         "daily_breakdown": sorted(daily.values(), key=lambda x: x["date"], reverse=True),
     }
