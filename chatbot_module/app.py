@@ -171,11 +171,21 @@ async def process_customer_turn(psid: str, trigger_type: str = "INSTANT_REPLY") 
 
             if vision and v_type == "PRODUCT":
                 item_desc = (vision.get("item_desc") or vision.get("extracted_text") or "กางเกงยีนส์ปักฉลุ").strip()
+                vis_sku = (vision.get("sku") or "").strip().upper()
+                vis_conf = int(vision.get("sku_confidence") or 0)
                 vis_price = int(vision.get("visible_price") or vision.get("amount") or 0)
-                price_note = f"ราคาที่เห็นในรูป {vis_price:,} บาท" if vis_price in (990, 1090, 1100, 1190, 1290, 1390, 1590, 1950, 1999, 2100, 2200, 2300, 2400) else "ในรูปไม่ได้เขียนราคาไว้ (ห้ามเดาราคาเอง ให้ชมรุ่นที่เห็นและถามเอว/สะโพกเพื่อเช็กไซส์พร้อมส่งทันที)"
+                cat_price = int(vision.get("catalog_price") or 0)
+                valid_prices = (990, 1090, 1100, 1190, 1290, 1390, 1590, 1950, 1999, 2100, 2200, 2300, 2400)
+                if vis_sku and vis_conf >= 85:
+                    eff_p = vis_price if vis_price in valid_prices else (cat_price if cat_price in valid_prices else 0)
+                    sku_note = f"ตรงกับรหัสร้าน {vis_sku} ({item_desc})"
+                    price_note = f"ราคา {eff_p:,} บาท" if eff_p else "ไม่เห็นราคาชัด ห้ามเดาราคาเอง"
+                else:
+                    sku_note = f"{item_desc} (ยังไม่คอนเฟิร์มรหัส SKU ห้ามเดารหัสเอง)"
+                    price_note = f"ราคาที่เห็นในรูป {vis_price:,} บาท" if vis_price in valid_prices else "ในรูปไม่ได้เขียนราคาไว้ (ห้ามเดาราคาเอง ให้ชมรุ่นที่เห็นและถามเอว/สะโพกเพื่อเช็กไซส์พร้อมส่งทันที)"
                 messages = list(messages) + [{
                     "sender_role": "customer",
-                    "text": f"ลูกค้าส่งรูปสินค้าเข้ามาดู: {item_desc} | {price_note}",
+                    "text": f"ลูกค้าส่งรูปสินค้าเข้ามาดู: {sku_note} | {price_note}",
                     "created_at": utc_now_iso(),
                 }]
                 intent = "ASK_STOCK_MODEL"
