@@ -310,8 +310,8 @@ async def process_customer_turn(psid: str, trigger_type: str = "INSTANT_REPLY") 
             ad_post_text = _AD_POST_CACHE[ad_id_val]
         else:
             ad_post_text = ""
-        # Deep history lookup when customer asks to use their existing/saved address
-        brain_messages = messages
+        # Deep history + CRM/Order lookup so AI ALWAYS remembers VIP returning customers & NEVER re-asks their address!
+        brain_messages = list(messages)
         if (
             not is_followup
             and re.search(r"(ที่อยู่เดิม|ส่งที่เดิม|ใช้ที่อยู่เดิม|ตามที่อยู่เดิม|ที่อยู่เก่า|ส่งตามเดิม|ที่อยู่คุณ|ที่อยู่พี่|ที่อยู่แม่|ส่งที่อยู่|เหมือนเดิม)", last_cust_msg or "")
@@ -319,7 +319,25 @@ async def process_customer_turn(psid: str, trigger_type: str = "INSTANT_REPLY") 
         ):
             deep_msgs = await asyncio.to_thread(meta_client.fetch_conversation_messages, conv["conv_id"], 80)
             if deep_msgs and len(deep_msgs) > len(messages):
-                brain_messages = deep_msgs
+                brain_messages = list(deep_msgs)
+
+        # Check saved order / previous chat order markers -> inject VIP memory so AI NEVER asks old buyers for address/phone!
+        try:
+            from db import get_latest_order_by_psid
+            prev_ord = get_latest_order_by_psid(psid)
+        except Exception:
+            prev_ord = None
+        has_prev_in_msgs = any(
+            any(k in (m.get("text") or "") for k in ("สรุปออเดอร์", "รับออเดอร์ค่ะ", "ที่อยู่ :", "จัดส่งแล้ว", "ชำระเงินแล้ว"))
+            for m in brain_messages[:-2]
+        )
+        if prev_ord or has_prev_in_msgs:
+            old_sku_hint = (prev_ord.get("items") if prev_ord else "") or "ไซส์เดิม"
+            vip_note = (
+                f"⭐ ลูกค้าเก่า VIP เคยซื้อกับร้านแล้ว (มีที่อยู่เดิมและเบอร์โทรในระบบแล้ว | เดิม: {old_sku_hint}) — "
+                "ห้ามขอชื่อ-ที่อยู่-เบอร์โทรใหม่เด็ดขาด! ให้ถามว่า 'จัดส่งที่อยู่เดิมเลยไหมคะพี่ รับโอนหรือปลายทางดีคะ' แทน"
+            )
+            ad_post_text = f"{vip_note}\n{ad_post_text}".strip()
 
         bubbles = await asyncio.to_thread(
             generate_3enter_reply,
