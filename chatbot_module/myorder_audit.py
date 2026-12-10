@@ -166,6 +166,8 @@ def run_myorder_cross_audit(orders_in: List[Dict[str, Any]], days_back: int = 3)
             amt = _norm_amount(o.get("amount"))
             pay_m = _norm_payment(o.get("payment_method") or str(o.get("amount") or ""))
             odate = _norm_date(o.get("order_date") or o.get("raw_date") or "")
+            # Use tracking_no (globally unique) or date+phone+amount as PK so MyOrder's 1..N row index never overwrites prior months!
+            pk = trk if len(trk) >= 10 else f"{odate}_{phone}_{amt}_{order_no}"
             conn.execute(
                 """
                 INSERT INTO myorder_sync (
@@ -185,7 +187,7 @@ def run_myorder_cross_audit(orders_in: List[Dict[str, Any]], days_back: int = 3)
                     synced_at=excluded.synced_at
                 """,
                 (
-                    order_no,
+                    pk,
                     str(o.get("customer_name") or "-").strip(),
                     phone,
                     trk,
