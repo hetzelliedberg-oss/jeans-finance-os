@@ -283,39 +283,22 @@ def close_and_record_order(
         last_sku=order["items"],
     )
 
-    short_name = (customer_name or "พี่").split()[0]
+    # Clean Thai-only first name (never attach English names like พี่Supaporn!)
+    raw_first = (customer_name or "").split()[0].strip() if customer_name else ""
+    is_clean_thai = bool(raw_first) and not re.search(r"[A-Za-z0-9]", raw_first) and len(raw_first) <= 12 and raw_first not in ("พี่", "คุณ", "แม่", "เจ้", "เจ๊", "ป้า", "ลูกค้า")
+    call_name = f"พี่{raw_first}" if is_clean_thai else "พี่"
     sched = order.get("scheduled_date")
     needs_size = order.get("items", "").endswith("รอระบุไซส์")
-    pay_line = (
-        f"• ยอดชำระ: {order['amount']:,} บาท ({order['payment_method']})"
-        if order.get("explicit_amount")
-        else f"• ชำระแบบ: {order['payment_method']} (ส่งฟรี EMS)"
-    )
-    summary_card = (
-        f"📋 สรุปออเดอร์การสั่งซื้อ\n"
-        f"• รายการ: {order['items']}\n"
-        f"{pay_line}\n"
-        f"• ชื่อผู้รับ: {order['recipient_name']}\n"
-        f"• ที่อยู่: {order['address']}\n"
-        f"• เบอร์โทร: {order['phone']}"
-    )
-    if order.get("explicit_details"):
-        first_bubble = f"ได้รับข้อมูลครบถ้วนแล้วนะคะพี่{short_name} หนูบันทึกออเดอร์เรียบร้อยค่ะ\n\n{summary_card}"
-    else:
-        first_bubble = f"ได้รับข้อมูลครบถ้วนแล้วนะคะพี่{short_name} หนูสรุปออเดอร์และส่งต่อแอดมินเปิดบิลจัดส่งให้เลยค่ะ\n\n{summary_card}"
+    first_bubble = f"รับทราบชื่อ-ที่อยู่เรียบร้อยเลยค่ะ{call_name} เดี๋ยวแอดมินออกบิลสรุปยอดให้นะคะ ❤️"
     if sched:
-        second_bubble = f"หนูบันทึกนัดหมายจัดส่งให้ตามวันที่พี่แจ้ง (วันที่ {sched}) เรียบร้อยค่ะ ส่งฟรี EMS ไม่บวกเพิ่มนะคะ"
+        second_bubble = f"บันทึกนัดส่งวันที่ {sched} ให้เรียบร้อยค่ะ ส่งฟรี EMS นะคะ"
     elif needs_size:
-        second_bubble = "รบกวนพี่แจ้งยืนยันไซส์ที่ใส่ (M–4XL หรือรอบเอว-สะโพก) เพิ่มเติมก่อนทีมงานแพคจัดส่งฟรี EMS ให้นะคะ"
+        second_bubble = "รบกวนพี่แจ้งยืนยันไซส์ (M–4XL) เพิ่มอีกนิดนะคะ เดี๋ยวแพ็กส่งฟรี EMS รอบวันนี้ให้เลย"
     elif order["payment_method"] == "ปลายทาง":
-        second_bubble = "จัดส่งฟรี EMS ให้ด่วนเลยนะคะ รอรับของประมาณ 1–2 วันทำการ (เก็บเงินปลายทางไม่มีบวกเพิ่ม แกะเช็กก่อนได้ค่ะ)"
+        second_bubble = "จัดส่งฟรี EMS 1–2 วันถึงค่ะ เก็บปลายทางแกะเช็กของก่อนจ่ายได้เลย ขอบคุณมากๆ ค่ะ 🙏"
     else:
-        second_bubble = "ที่ร้านได้รับข้อมูลเรียบร้อยแล้ว เตรียมแพ็กจัดส่งฟรี EMS ให้ด่วนเลยนะคะ รอรับของ 1–2 วันทำการค่ะ"
-    confirm_bubbles = [
-        first_bubble,
-        second_bubble,
-        f"หากได้รับของแล้วหรือต้องการสอบถามเลขพัสดุ ทักหาหนูในแชทนี้ได้ตลอดเลยนะคะพี่{short_name} ขอบคุณมากๆ ที่อุดหนุนค่ะ 🙏",
-    ]
+        second_bubble = "เตรียมแพ็กจัดส่งฟรี EMS 1–2 วันถึงเลยนะคะ ขอบคุณมากๆ ที่อุดหนุนค่ะ 🙏"
+    confirm_bubbles = [first_bubble, second_bubble]
     return {"order": order, "confirm_bubbles": confirm_bubbles}
 
 

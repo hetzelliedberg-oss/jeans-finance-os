@@ -1219,23 +1219,11 @@ def pick_images_for_reply(
         return []
     if already_sent_bot_img:
         return []
-    # 2) Storefront landmark photo for explicit branch location questions
+    # 2) Storefront landmark photo for explicit branch location questions (100% accurate per branch!)
     if branch in BRANCH_IMAGES and re.search(r"(หน้าร้าน|อยู่ตรงไหน|อยู่ติด|ติดอะไร|โซนไหน|ชั้นไหน|ขอดูร้าน)", last_c):
         return [BRANCH_IMAGES[branch][0]]
-    # 3) Verified product style photos ONLY when customer explicitly asks to see models/styles/photos
-    asks_visual = bool(re.search(r"(ขอดู|ดูแบบ|มีแบบไหน|มีลายไหน|ส่งรูป|ดูรูป|มีกี่แบบ|มีกี่ลาย|ลายไหนบ้าง|แบบไหนบ้าง)", last_c))
-    if not asks_visual:
-        return []
-    if re.search(r"(กระโปรง|skirt)", last_c):
-        return [f"attachment_id:{CURATED_ATTACHMENTS['SKIRT']}", f"attachment_id:{CURATED_ATTACHMENTS['SKIRT_CHOICE']}"]
-    if re.search(r"(ขาม้า|ขาบาน)", last_c):
-        return [f"attachment_id:{CURATED_ATTACHMENTS['STYLE_FLARE']}"]
-    if re.search(r"(เพชร|คริสตัล|แถบเพชร)", last_c):
-        return [f"attachment_id:{CURATED_ATTACHMENTS['PRODUCT_RHINESTONE']}"]
-    if re.search(r"(ปักดอก|ลายดอก|ทานตะวัน)", last_c):
-        return [f"attachment_id:{CURATED_ATTACHMENTS['PRODUCT_FLOWER']}", f"attachment_id:{CURATED_ATTACHMENTS['PRODUCT_SUNFLOWER']}"]
-    # General "มีแบบไหนบ้าง / ขอดูแบบ" -> send 2 verified bestselling styles
-    return [f"attachment_id:{CURATED_ATTACHMENTS['PRODUCT_FLOWER']}", f"attachment_id:{CURATED_ATTACHMENTS['PRODUCT_RHINESTONE']}"]
+    # 3) NEVER auto-send product SKU photos (prevents wrong-model photo mistakes until verified SKU Photo Catalog is built!)
+    return []
 
 
 def pick_image_for_reply(
@@ -1742,6 +1730,8 @@ def generate_3enter_reply(
                         )
                         safe_bubbles = []
                         for b_line in bubbles:
+                            # Strip cringe robotic words ("พรีเมียม", "ชิมลาง") so tone stays 100% natural Thai!
+                            b_line = b_line.replace("ชิมลาง", "ลองใส่").replace("เกรดพรีเมียม", "งานสวยเนี๊ยบ").replace("พรีเมียมมาก", "สวยเนี๊ยบมาก").replace("พรีเมียม", "สวยเนี๊ยบ")
                             if re.search(r"(ยอดโอน|ยอดรวม|ยอดทั้งหมด|รวมทั้งหมด|รวมเป็น|ยอดชำระ)", b_line):
                                 quoted_nums = [re.sub(r",", "", n) for n in re.findall(r"\b\d{1,2},?\d{3}\b", b_line)]
                                 if quoted_nums and not all(qn in admin_nums for qn in quoted_nums):
