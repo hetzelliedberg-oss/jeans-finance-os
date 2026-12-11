@@ -2013,6 +2013,87 @@ async def api_myorder_audit_range(date_from: str = "2026-11-01", date_to: str = 
     return await asyncio.to_thread(run_myorder_range_audit, date_from, date_to)
 
 
+@app.get("/api/myorder-vip-retention")
+async def api_myorder_vip_retention():
+    def _calc():
+        import sqlite3
+        from myorder_audit import _find_finance_db
+        con = sqlite3.connect(_find_finance_db())
+        con.row_factory = sqlite3.Row
+        rows = con.execute("""
+            SELECT order_date, phone, customer_name, amount, parcel_status
+            FROM myorder_sync
+            WHERE order_date >= '2025-01-01' AND phone IS NOT NULL AND phone != '' AND amount >= 100
+              AND COALESCE(parcel_status,'') NOT LIKE '%ตีกลับ%' AND COALESCE(parcel_status,'') NOT LIKE '%ยกเลิก%'
+        """).fetchall()
+        con.close()
+        c25, c26 = {}, {}
+        for r in rows:
+            ph = str(r["phone"]).strip()
+            yr = str(r["order_date"])[:4]
+            amt = int(r["amount"] or 0)
+            target = c25 if yr == "2025" else (c26 if yr == "2026" else None)
+            if target is None:
+                continue
+            rec = target.setdefault(ph, {"phone": ph, "name": "", "orders": 0, "sales": 0, "last_date": ""})
+            nm = (r["customer_name"] or "").strip()
+            if nm and nm != "-" and len(nm) > len(rec["name"]):
+                rec["name"] = nm
+            rec["orders"] += 1
+            rec["sales"] += amt
+            if str(r["order_date"]) > rec["last_date"]:
+                rec["last_date"] = str(r["order_date"])
+
+        def _seg(min_o, max_o=9999):
+            group = [v for v in c25.values() if min_o <= v["orders"] <= max_o]
+            ret = [v for v in group if v["phone"] in c26]
+            return {
+                "customers_2025": len(group),
+                "returned_2026": len(ret),
+                "retention_pct": round(len(ret) / len(group) * 100, 1) if group else 0.0,
+                "sales_2025": sum(v["sales"] for v in group),
+                "sales_2026_from_returned": sum(c26[v["phone"]]["sales"] for v in ret),
+                "orders_2026_from_returned": sum(c26[v["phone"]]["orders"] for v in ret),
+            }
+
+        churned_vips = sorted(
+            [v for v in c25.values() if (v["orders"] >= 2 or v["sales"] >= 3000) and v["phone"] not in c26],
+            key=lambda x: (x["sales"], x["orders"]),
+            reverse=True,
+        )[:80]
+        loyal_vips = sorted(
+            [
+                {
+                    "phone": v["phone"],
+                    "name": v["name"] or c26[v["phone"]]["name"],
+                    "orders_2025": v["orders"],
+                    "sales_2025": v["sales"],
+                    "orders_2026": c26[v["phone"]]["orders"],
+                    "sales_2026": c26[v["phone"]]["sales"],
+                    "total_sales": v["sales"] + c26[v["phone"]]["sales"],
+                    "last_2026": c26[v["phone"]]["last_date"],
+                }
+                for v in c25.values()
+                if v["phone"] in c26
+            ],
+            key=lambda x: x["total_sales"],
+            reverse=True,
+        )[:50]
+        return {
+            "ok": True,
+            "total_unique_2025": len(c25),
+            "total_unique_2026": len(c26),
+            "all_2025": _seg(1),
+            "once_2025": _seg(1, 1),
+            "repeat_2plus_2025": _seg(2),
+            "vip_3plus_2025": _seg(3),
+            "super_vip_5plus_2025": _seg(5),
+            "churned_vips_top80": churned_vips,
+            "loyal_vips_top50": loyal_vips,
+        }
+    return await asyncio.to_thread(_calc)
+
+
 _MYORDER_PENDING_CMD: Dict[str, Any] = {}
 
 
