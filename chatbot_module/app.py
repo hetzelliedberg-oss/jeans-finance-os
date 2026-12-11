@@ -2016,33 +2016,28 @@ async def api_myorder_audit_range(date_from: str = "2026-11-01", date_to: str = 
 @app.get("/api/myorder-vip-retention")
 async def api_myorder_vip_retention():
     def _calc():
-        import sqlite3
-        from myorder_audit import _find_finance_db
-        con = sqlite3.connect(_find_finance_db())
-        con.row_factory = sqlite3.Row
-        rows = con.execute("""
-            SELECT order_date, phone, customer_name, amount, parcel_status
-            FROM myorder_sync
-            WHERE order_date >= '2025-01-01' AND phone IS NOT NULL AND phone != '' AND amount >= 100
-              AND COALESCE(parcel_status,'') NOT LIKE '%ตีกลับ%' AND COALESCE(parcel_status,'') NOT LIKE '%ยกเลิก%'
-        """).fetchall()
-        con.close()
+        from myorder_audit import _load_myorder_rows
+        rows, _ = _load_myorder_rows("2025-01-01", "2026-12-31")
         c25, c26 = {}, {}
         for r in rows:
-            ph = str(r["phone"]).strip()
-            yr = str(r["order_date"])[:4]
-            amt = int(r["amount"] or 0)
+            ph = str(r.get("phone") or "").strip()
+            amt = int(r.get("amount") or 0)
+            ps = str(r.get("parcel_status") or "")
+            if not ph or amt < 100 or "ตีกลับ" in ps or "ยกเลิก" in ps:
+                continue
+            dt = str(r.get("order_date") or "")
+            yr = dt[:4]
             target = c25 if yr == "2025" else (c26 if yr == "2026" else None)
             if target is None:
                 continue
             rec = target.setdefault(ph, {"phone": ph, "name": "", "orders": 0, "sales": 0, "last_date": ""})
-            nm = (r["customer_name"] or "").strip()
+            nm = (r.get("customer_name") or "").strip()
             if nm and nm != "-" and len(nm) > len(rec["name"]):
                 rec["name"] = nm
             rec["orders"] += 1
             rec["sales"] += amt
-            if str(r["order_date"]) > rec["last_date"]:
-                rec["last_date"] = str(r["order_date"])
+            if dt > rec["last_date"]:
+                rec["last_date"] = dt
 
         def _seg(min_o, max_o=9999):
             group = [v for v in c25.values() if min_o <= v["orders"] <= max_o]
