@@ -404,7 +404,8 @@ def run_audit_factory(date_from: str, date_to: str) -> Dict[str, Any]:
             else:
                 tg_seen_dup[dkey] = p
 
-        # Match MyOrder within [-1 day, +3 days] window by phone FIRST, then fallback to normalized name!
+        # Match MyOrder within [-1 day, +3 days] window by phone FIRST, then [+4..+14 days] ONLY if not matched!
+        # NEVER match an old order from a different month/year (prevents VIP cross-order false positives like Ratchanee!).
         cands: List[Dict[str, Any]] = []
         used_name_fallback = False
         if p["phone"] and p["phone"] in my_by_phone:
@@ -412,9 +413,18 @@ def run_audit_factory(date_from: str, date_to: str) -> Dict[str, Any]:
                 md = _parse_date_obj(m.get("order_date") or "")
                 if d_obj and md and -1 <= (md - d_obj).days <= 3:
                     cands.append(m)
-            # If no date-window match, check any date for same phone in range (handles delayed shipments)
-            if not cands:
-                cands = list(my_by_phone[p["phone"]])
+            # Delayed pre-order fallback: [+4..+14 days] ONLY (never backwards into prior months/years!)
+            if not cands and d_obj:
+                for m in my_by_phone[p["phone"]]:
+                    md = _parse_date_obj(m.get("order_date") or "")
+                    if md and 4 <= (md - d_obj).days <= 14:
+                        cands.append(m)
+            # Exact-amount delayed pre-order fallback (+15..+45 days ONLY when amount matches within ±5฿!)
+            if not cands and d_obj:
+                for m in my_by_phone[p["phone"]]:
+                    md = _parse_date_obj(m.get("order_date") or "")
+                    if md and 15 <= (md - d_obj).days <= 45 and abs(int(m.get("amount") or 0) - p["amount"]) <= 5:
+                        cands.append(m)
         elif p["norm_name"] and p["norm_name"] in my_by_name:
             for m in my_by_name[p["norm_name"]]:
                 md = _parse_date_obj(m.get("order_date") or "")
@@ -443,16 +453,19 @@ def run_audit_factory(date_from: str, date_to: str) -> Dict[str, Any]:
         uniq_active = { (m.get("tracking_no") or m["order_no"]): m for m in active_cands }
         mo_sum = sum(int(m.get("amount") or 0) for m in uniq_active.values())
 
-        # Payment method swap check (TG โอน <-> MyOrder ปลายทาง) on single-box or uniform-method matches
+        # Payment method swap check (TG โอน <-> MyOrder ปลายทาง) — ONLY same-order date window [-1..+7 days] AND amount within ±100฿!
         mo_methods = {m.get("payment_method") for m in uniq_active.values() if m.get("payment_method") and int(m.get("amount") or 0) >= 100}
-        if len(mo_methods) == 1:
+        if len(mo_methods) == 1 and d_obj:
+            first_m = list(uniq_active.values())[0]
+            fmd = _parse_date_obj(first_m.get("order_date") or "")
+            same_order_window = bool(fmd and -1 <= (fmd - d_obj).days <= 7)
             mo_pm = next(iter(mo_methods))
             tg_pm = p.get("payment_method") or ""
-            if (tg_pm == "โอน" and mo_pm == "ปลายทาง") or (tg_pm == "ปลายทาง" and mo_pm == "โอน"):
-                first_m = list(uniq_active.values())[0]
+            if same_order_window and abs(mo_sum - p["amount"]) <= 100 and ((tg_pm == "โอน" and mo_pm == "ปลายทาง") or (tg_pm == "ปลายทาง" and mo_pm == "โอน")):
                 payment_swaps.append(
                     {
                         "order_date": dt,
+                        "myorder_date": first_m.get("order_date") or "",
                         "customer_name": p["customer_name"],
                         "phone": p["phone"],
                         "admin": p["admin"],
@@ -517,17 +530,19 @@ def run_audit_factory(date_from: str, date_to: str) -> Dict[str, Any]:
                 }
             )
         elif not is_zipcode_bug and mo_sum >= 300 and (p["amount"] - mo_sum) >= 50:
+            first_m = list(uniq_active.values())[0]
             drec["underpaid"] += 1
             real_underpaid.append(
                 {
                     "order_date": dt,
+                    "myorder_date": first_m.get("order_date") or "",
                     "customer_name": p["customer_name"],
                     "phone": p["phone"],
                     "admin": p["admin"],
                     "tg_amount": p["amount"],
                     "myorder_amount": mo_sum,
                     "shortfall": p["amount"] - mo_sum,
-                    "order_no": list(uniq_active.values())[0]["order_no"],
+                    "order_no": first_m["order_no"],
                 }
             )
 
