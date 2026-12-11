@@ -1,0 +1,59 @@
+﻿"""Deterministic guards (no LLM): kill wrong mixed-basket prices, phantom prices, AI disclosure, repeats; yield to human admin."""
+import re
+from datetime import datetime, timezone
+from typing import Any, Dict, List, Optional, Tuple
+
+ADMIN_YIELD_SEC = 120
+STD_PRICES = {990, 1090, 1100, 1190, 1290, 1390, 1590, 1999, 2100, 2200, 2300, 2380, 2400}
+_SYS_ADMIN = re.compile(r"ทำเครื่องหมายคำสั่งซื้อ|คุณร้องขอไป|You marked the order|marked the order")
+_DISCLOSE = re.compile(r"ขออภัย.{0,20}(AI|ai|อัตโนมัติ)|ข้อความอัตโนมัติ|AI ช่วยตอบ|ai ตอบ|ตอบโดย\s*AI", re.I)
+_PAIR = re.compile(r"2,?100|2,?400|2,?380|1,?999|1\s*แถม\s*1")
+_LONG = re.compile(r"ขา\s*ยาว|ยาวหนึ่ง|ยาว\s*1\b")
+_SHORT = re.compile(r"ขา\s*สั้น|สั้นหนึ่ง|สี่ส่วน|สั้น\s*1\b")
+_PRICE = re.compile(r"(?<![\d/:.])(\d{1,2},\d{3}|\d{3,4})\s*(?:฿|บาท|บ\b)")
+
+
+def _dt(s: Any) -> Optional[datetime]:
+    try:
+        t = str(s).replace("Z", "+00:00").replace("+0000", "+00:00")
+        d = datetime.fromisoformat(t)
+        return d if d.tzinfo else d.replace(tzinfo=timezone.utc)
+    except Exception:
+        return None
+
+
+def seconds_since_human_admin(messages: List[Dict[str, Any]], now: Optional[datetime] = None) -> Optional[float]:
+    now = now or datetime.now(timezone.utc)
+    for m in reversed(messages or []):
+        if m.get("sender_role") == "admin" and not _SYS_ADMIN.search(m.get("text") or ""):
+            d = _dt(m.get("created_at"))
+            return (now - d).total_seconds() if d else None
+    return None
+
+
+def guard_bubbles(messages: List[Dict[str, Any]], bubbles: List[str]) -> Tuple[List[str], List[str]]:
+    reasons: List[str] = []
+    recent = " ".join((m.get("text") or "") for m in (messages or [])[-12:])
+    chat_all = " ".join((m.get("text") or "") for m in (messages or []))
+    seen = {int(n.replace(",", "")) for n in _PRICE.findall(chat_all)}
+    prev_bot = {re.sub(r"\s+", "", m.get("text") or "") for m in (messages or [])[-14:] if m.get("sender_role") == "bot"}
+    mixed = bool(_LONG.search(recent) and _SHORT.search(recent))
+    out: List[str] = []
+    for b in bubbles or []:
+        if _DISCLOSE.search(b):
+            reasons.append("drop:ai_disclosure")
+            continue
+        if mixed and _PAIR.search(b):
+            reasons.append("drop:mixed_basket_pair_price")
+            continue
+        bad = [p for p in (int(n.replace(",", "")) for n in _PRICE.findall(b)) if 500 <= p <= 6000 and p not in STD_PRICES and p not in seen]
+        if bad:
+            reasons.append(f"drop:phantom_price_{bad[0]}")
+            continue
+        if re.sub(r"\s+", "", b) in prev_bot:
+            reasons.append("drop:repeat")
+            continue
+        out.append(b)
+    if mixed and "drop:mixed_basket_pair_price" in reasons and not out:
+        out = ["ขายาวหนึ่งตัวกับขาสั้นหนึ่งตัว ราคารวมตามราคาแต่ละรุ่นเลยนะคะพี่", "เดี๋ยวแอดมินสรุปยอดรวมและโปรพิเศษให้อีกทีค่ะ ส่งฟรี EMS รอบพรุ่งนี้เลย"]
+    return out, reasons

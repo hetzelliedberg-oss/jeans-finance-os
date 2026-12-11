@@ -43,7 +43,8 @@ from db import (
     upsert_conversation,
     utc_now_iso,
 )
-from ads_monitor import run_ads_monitor_cycle
+from ads_monitor import check_and_reset_spend_cap_0800, run_ads_monitor_cycle
+from reply_guard import ADMIN_YIELD_SEC, guard_bubbles, seconds_since_human_admin
 from grill_engine import ADMIN_BILL_MARKERS, SYSTEM_ORDER_MARKERS, _dominant_ad_branch, detect_branch, grill_conversation, is_auto_ad_greeting_text, parse_iso_dt
 from learner import learn_from_page_chats
 from meta_client import meta_client
@@ -70,6 +71,13 @@ def _compute_next_followup_iso(stage: int) -> Optional[str]:
         return None
     mins = delays[stage]
     return (datetime.now(timezone.utc) + timedelta(minutes=mins)).isoformat()
+
+
+async def _retry_after_yield(psid: str, delay: int) -> None:
+    await asyncio.sleep(max(5, delay))
+    msgs = get_messages(psid, limit=10)
+    if msgs and msgs[-1].get("sender_role") == "customer":
+        await process_customer_turn(psid, trigger_type="INSTANT_REPLY")
 
 
 async def process_customer_turn(psid: str, trigger_type: str = "INSTANT_REPLY") -> Dict[str, Any]:
@@ -396,6 +404,13 @@ async def process_customer_turn(psid: str, trigger_type: str = "INSTANT_REPLY") 
             )
             ad_post_text = f"{vip_note}\n{ad_post_text}".strip()
 
+        if trigger_type == "INSTANT_REPLY":
+            _since = seconds_since_human_admin(messages)
+            if _since is not None and _since < ADMIN_YIELD_SEC:
+                log_grill(psid, conv.get("customer_name", "ลูกค้า"), trigger_type, "YIELD_TO_ADMIN", f"Human admin spoke {int(_since)}s ago -> bot yields (no double-talk)", [])
+                asyncio.create_task(_retry_after_yield(psid, int(ADMIN_YIELD_SEC - _since) + 5))
+                return {"decision": "BLOCK", "reason": "yield_to_admin"}
+
         bubbles = await asyncio.to_thread(
             generate_3enter_reply,
             conv.get("customer_name", "ลูกค้า"),
@@ -409,6 +424,13 @@ async def process_customer_turn(psid: str, trigger_type: str = "INSTANT_REPLY") 
             stage,
             ad_post_text,
         )
+        if bubbles:
+            _gb, _gr = guard_bubbles(brain_messages or messages, bubbles)
+            if _gr:
+                log_grill(psid, conv.get("customer_name", "ลูกค้า"), trigger_type, "GUARD_FIX", "; ".join(_gr)[:300], _gb)
+            bubbles = _gb
+            if not bubbles:
+                return {"decision": "BLOCK", "reason": "reply_guard_removed_all: " + "; ".join(_gr)[:120]}
         if not bubbles:
             from brain_3enter import LAST_LLM_STATUS as _llm_st
             llm_failed = not bool(_llm_st.get("ok", True))
@@ -1201,6 +1223,21 @@ async def ads_monitor_loop() -> None:
     last_audit_date = ""
     while True:
         try:
+            rst = await asyncio.to_thread(check_and_reset_spend_cap_0800)
+            if not rst.get("skipped"):
+                print(f"[AdsMonitor] 07:00 Spend Cap Reset: {rst}")
+            _b = datetime.now(BKK_TZ)
+            _st = get_settings()
+            _td = _b.strftime("%Y-%m-%d")
+            if _b.hour == 9 and _b.minute < 10 and _st.get("watchdog_reset_alert") != _td and not (_st.get("last_spend_cap_money_date") == _td and _st.get("last_campaign_kick_date") == _td):
+                update_setting("watchdog_reset_alert", _td)
+                from ads_monitor import _notify_ads_paused
+                _notify_ads_paused("🚨 <b>[Watchdog 09:00]</b> Auto Reset ลิมิตแอด/รีสตาร์ตแคมเปญ ยังไม่สำเร็จเช้านี้ — ปลดลิมิตด้วยมือใน Ads Manager ด่วน!")
+            try:
+                from movement_watch import run_movement_watch
+                await asyncio.to_thread(run_movement_watch)
+            except Exception as _mw:
+                print(f"[MovementWatch] {_mw}")
             dry_run = get_bool_setting("dry_run_mode", False) or (not get_bool_setting("ads_auto_cut_enabled", False))
             res = await asyncio.to_thread(run_ads_monitor_cycle, dry_run)
             if res.get("paused_count"):

@@ -45,28 +45,76 @@ def _extract_roas(ins: Dict[str, Any], spend: float) -> float:
     return 0.0
 
 
+def _fb_ok(resp) -> bool:
+    try:
+        j = resp.json() if resp.content else {}
+    except Exception:
+        return False
+    return resp.status_code == 200 and j.get("success") is not False and "error" not in j
+
+
+def _fb_err(resp) -> str:
+    try:
+        j = resp.json() if resp.content else {}
+        return str((j.get("error") or {}).get("message") or j)[:200]
+    except Exception:
+        return f"HTTP {getattr(resp, 'status_code', '?')}"
+
+
 def check_and_reset_spend_cap_0800() -> Dict[str, Any]:
-    """Scheduled DAILY 07:30 BKK one-shot (runs every morning on Cloud gma9 even when Local PC is off):
-    1) Reset Ad Account spent counter to 0
-    2) Ensure spend_cap is 10,000 THB
-    3) Pause & re-open all truly ACTIVE campaigns (campaigns with ACTIVE adsets) to kick-start Meta delivery immediately
-    4) Verify and report to Telegram."""
+    """DAILY 07:00 BKK ads kick-start (retries every monitor cycle until it FULLY succeeds; window 07:00-09:00):
+    1) Reset Ad Account spent counter to 0 (spend_cap_action=reset) and VERIFY the counter really dropped
+    2) Set spend_cap = 10,000 THB and VERIFY it
+    3) Pause -> re-open every campaign that ran yesterday / is ACTIVE (never touches campaigns the owner or the
+       ROAS monitor left PAUSED) with retries, and persists the pending ids so a half-done toggle can NEVER leave
+       campaigns paused (even outside the window).
+    The two 'done today' flags are saved ONLY after each part is verified (the old version saved the flag even when the
+    reset failed, so the cap stayed consumed and ads stopped at ~2,000 THB without any retry)."""
     bkk_now = datetime.now(timezone(timedelta(hours=7)))
     today_str = bkk_now.strftime("%Y-%m-%d")
-    # Trigger window: 07:30 - 08:15 BKK EVERY DAY
-    in_window = (bkk_now.hour == 7 and bkk_now.minute >= 30) or (bkk_now.hour == 8 and bkk_now.minute <= 15)
-    if not in_window:
-        return {"ok": True, "skipped": "outside_0730_window"}
-
     settings = get_settings()
-    if settings.get("last_spend_cap_reset_date") == today_str:
-        return {"ok": True, "skipped": "already_ran_today"}
 
     meta_client.reload_env()
     tok = meta_client.get_user_token()
     ad_acct = meta_client.ad_account_id
     if not tok or not ad_acct:
         return {"ok": False, "error": "Missing token or ad_account_id"}
+
+    # SAFETY NET (any time of day): re-open campaigns left paused by an interrupted pause->reopen toggle
+    try:
+        pending_ids = json.loads(settings.get("campaign_kick_pending") or "[]")
+    except Exception:
+        pending_ids = []
+    if pending_ids:
+        left = []
+        for cid in pending_ids:
+            try:
+                ar = requests.post(f"https://graph.facebook.com/v21.0/{cid}", data={"status": "ACTIVE", "access_token": tok}, timeout=15)
+                if not _fb_ok(ar):
+                    left.append(cid)
+            except Exception:
+                left.append(cid)
+        update_setting("campaign_kick_pending", json.dumps(left))
+        if not left:
+            _notify_ads_paused(f"✅ <b>[Ads Safety Net]</b> เปิดแคมเปญที่ค้างสถานะ PAUSED กลับมาครบ {len(pending_ids)} แคมเปญแล้ว")
+        else:
+            _notify_ads_paused(f"🚨 <b>[Ads Safety Net]</b> เปิดแคมเปญกลับไม่สำเร็จ {len(left)}/{len(pending_ids)} (จะลองใหม่ทุก 5 นาที): {', '.join(left[:6])}")
+        settings = get_settings()
+
+    in_window = 7 <= bkk_now.hour < 9  # 07:00 - 08:59 BKK
+    if not in_window:
+        return {"ok": True, "skipped": "outside_0700_window"}
+
+    money_done = settings.get("last_spend_cap_money_date") == today_str
+    kick_done = settings.get("last_campaign_kick_date") == today_str
+    if money_done and kick_done:
+        return {"ok": True, "skipped": "already_ran_today"}
+
+    # attempt counter (for alert throttling)
+    att_raw = str(settings.get("spend_cap_reset_attempts") or "")
+    attempts = int(att_raw.split(":")[1]) if att_raw.startswith(today_str + ":") and att_raw.split(":")[1].isdigit() else 0
+    attempts += 1
+    update_setting("spend_cap_reset_attempts", f"{today_str}:{attempts}")
 
     try:
         r_pre = requests.get(
@@ -78,117 +126,125 @@ def check_and_reset_spend_cap_0800() -> Dict[str, Any]:
         pre_cap = int(r_pre.get("spend_cap") or 0)
         acc_name = r_pre.get("name") or ad_acct
 
-        # Step 1: Reset spent counter to 0
-        reset_ok = False
-        reset_err = ""
-        if pre_spent > 0:
-            r_rst = requests.post(
+        reset_ok, cap_ok, errs = money_done, money_done, []
+        post_spent_c, post_cap_c = pre_spent, pre_cap
+        if not money_done:
+            # Step 1: reset spent counter, then VERIFY it really dropped
+            if pre_spent > 30000:  # > 300 THB counted -> must reset
+                r_rst = requests.post(f"https://graph.facebook.com/v21.0/{ad_acct}", data={"spend_cap_action": "reset", "access_token": tok}, timeout=20)
+                if not _fb_ok(r_rst):
+                    errs.append("reset:" + _fb_err(r_rst))
+            # Step 2: set cap 10,000 THB
+            r_cap = requests.post(f"https://graph.facebook.com/v21.0/{ad_acct}", data={"spend_cap": "10000", "access_token": tok}, timeout=20)
+            if not _fb_ok(r_cap):
+                errs.append("cap:" + _fb_err(r_cap))
+            # Verify both from Meta (source of truth)
+            r_post = requests.get(
                 f"https://graph.facebook.com/v21.0/{ad_acct}",
-                data={"spend_cap_action": "reset", "access_token": tok},
-                timeout=20,
-            )
-            rst_j = r_rst.json() if r_rst.content else {}
-            if r_rst.status_code == 200 and rst_j.get("success") is not False and "error" not in rst_j:
-                reset_ok = True
-            else:
-                reset_err = str((rst_j.get("error") or {}).get("message") or rst_j)[:200]
-        else:
-            reset_ok = True
+                params={"fields": "account_status,amount_spent,spend_cap", "access_token": tok},
+                timeout=15,
+            ).json()
+            post_spent_c = int(r_post.get("amount_spent") or 0)
+            post_cap_c = int(r_post.get("spend_cap") or 0)
+            reset_ok = post_spent_c <= 30000          # counter back to ~0 (<= 300 THB spent since reset)
+            cap_ok = post_cap_c == 1000000            # exactly 10,000.00 THB (Meta returns minor units)
+            if reset_ok and cap_ok:
+                update_setting("last_spend_cap_money_date", today_str)
+                money_done = True
 
-        # Step 2: Set spend_cap to 10,000 THB
-        cap_ok = False
-        cap_err = ""
-        r_cap = requests.post(
-            f"https://graph.facebook.com/v21.0/{ad_acct}",
-            data={"spend_cap": "10000", "access_token": tok},
-            timeout=20,
-        )
-        cap_j = r_cap.json() if r_cap.content else {}
-        if r_cap.status_code == 200 and cap_j.get("success") is not False and "error" not in cap_j:
-            cap_ok = True
-        else:
-            cap_err = str((cap_j.get("error") or {}).get("message") or cap_j)[:200]
-
-        # Step 3: Find all truly ACTIVE campaigns (with at least 1 ACTIVE adset), PAUSE -> sleep 5s -> ACTIVE to kick-start delivery
-        r_c = requests.get(
-            f"https://graph.facebook.com/v21.0/{ad_acct}/campaigns",
-            params={"fields": "id,name,status,effective_status,adsets{effective_status}", "limit": 100, "access_token": tok},
-            timeout=20,
-        ).json()
-        target_camps = []
-        for c in (r_c.get("data") or []):
-            if c.get("effective_status") == "ACTIVE":
+        # Step 3: kick-start campaigns that ran yesterday (ONLY after the money part is verified OK)
+        kicked, total_target, failed_ids, target_names = 0, 0, [], []
+        if money_done and not kick_done:
+            ids_yday = set()
+            try:
+                r_i = requests.get(
+                    f"https://graph.facebook.com/v21.0/{ad_acct}/insights",
+                    params={"level": "campaign", "fields": "campaign_id,spend", "date_preset": "yesterday", "limit": 300, "access_token": tok},
+                    timeout=25,
+                ).json()
+                ids_yday = {x["campaign_id"] for x in (r_i.get("data") or []) if float(x.get("spend") or 0) > 0}
+            except Exception:
+                pass
+            r_c = requests.get(
+                f"https://graph.facebook.com/v21.0/{ad_acct}/campaigns",
+                params={"fields": "id,name,status,effective_status,adsets{effective_status}", "limit": 300, "access_token": tok},
+                timeout=25,
+            ).json()
+            targets = []
+            for c in (r_c.get("data") or []):
+                if c.get("status") != "ACTIVE":
+                    continue  # respect campaigns owner / ROAS monitor left PAUSED
                 adsets = (c.get("adsets") or {}).get("data", [])
-                if any(a.get("effective_status") == "ACTIVE" for a in adsets):
-                    target_camps.append(c)
+                if c["id"] in ids_yday or any(a.get("effective_status") == "ACTIVE" for a in adsets):
+                    targets.append(c)
+            total_target = len(targets)
+            paused_ids = []
+            for c in targets:
+                try:
+                    if _fb_ok(requests.post(f"https://graph.facebook.com/v21.0/{c['id']}", data={"status": "PAUSED", "access_token": tok}, timeout=15)):
+                        paused_ids.append(c["id"])
+                        target_names.append(c.get("name") or c["id"])
+                except Exception:
+                    pass
+            update_setting("campaign_kick_pending", json.dumps(paused_ids))  # persisted BEFORE reopening
+            if paused_ids:
+                time.sleep(5)
+            pending = list(paused_ids)
+            for _ in range(3):
+                nxt = []
+                for cid in pending:
+                    try:
+                        if not _fb_ok(requests.post(f"https://graph.facebook.com/v21.0/{cid}", data={"status": "ACTIVE", "access_token": tok}, timeout=15)):
+                            nxt.append(cid)
+                    except Exception:
+                        nxt.append(cid)
+                pending = nxt
+                if not pending:
+                    break
+                time.sleep(4)
+            update_setting("campaign_kick_pending", json.dumps(pending))
+            failed_ids = pending
+            kicked = len(paused_ids) - len(pending)
+            if len(paused_ids) == total_target and not pending:
+                update_setting("last_campaign_kick_date", today_str)
+                kick_done = True
 
-        paused_ids = []
-        for c in target_camps:
-            try:
-                pr = requests.post(
-                    f"https://graph.facebook.com/v21.0/{c['id']}",
-                    data={"status": "PAUSED", "access_token": tok},
-                    timeout=15,
-                ).json()
-                if pr.get("success"):
-                    paused_ids.append(c["id"])
-            except Exception:
-                pass
-
-        if paused_ids:
-            time.sleep(5)
-
-        reopened_count = 0
-        for cid in paused_ids:
-            try:
-                ar = requests.post(
-                    f"https://graph.facebook.com/v21.0/{cid}",
-                    data={"status": "ACTIVE", "access_token": tok},
-                    timeout=15,
-                ).json()
-                if ar.get("success"):
-                    reopened_count += 1
-            except Exception:
-                pass
-
-        # Step 4: Re-verify post-reset status
-        r_post = requests.get(
-            f"https://graph.facebook.com/v21.0/{ad_acct}",
-            params={"fields": "account_status,amount_spent,spend_cap", "access_token": tok},
-            timeout=15,
-        ).json()
-        post_spent = int(r_post.get("amount_spent") or 0) / 100.0
-        post_cap = int(r_post.get("spend_cap") or 0) / 100.0
-
-        update_setting("last_spend_cap_reset_date", today_str)
-        all_ok = reset_ok and cap_ok and (reopened_count == len(paused_ids))
+        all_ok = money_done and kick_done
         if all_ok:
+            update_setting("last_spend_cap_reset_date", today_str)  # legacy flag, saved ONLY on full success
             msg = (
-                f"✅ <b>[07:30 Auto Reset + รีสตาร์ตแคมเปญสำเร็จ!]</b>\n"
-                f"บัญชี: {acc_name} ({ad_acct})\n"
-                f"• ยอดใช้ไป: ฿{pre_spent/100:,.2f} ➡️ <b>฿{post_spent:,.2f}</b>\n"
-                f"• วงเงินบัญชี: ฿{pre_cap/100:,.2f} ➡️ <b>฿{post_cap:,.0f}</b>\n"
-                f"• ปิดและเปิดใหม่กระตุ้นวิ่ง: <b>{reopened_count}/{len(target_camps)} แคมเปญ</b>\n"
-                f"• แอดพร้อมวิ่งรอบเช้า 07:30 แล้วครับ!"
+                f"✅ <b>[07:00 Auto Reset + รีสตาร์ตแคมเปญสำเร็จ — ตรวจกับ Meta แล้ว]</b>\n"
+                f"บัญชี: {acc_name}\n"
+                f"• ยอดใช้ไปในลิมิต: ฿{pre_spent/100:,.2f} ➡️ <b>฿{post_spent_c/100:,.2f}</b>\n"
+                f"• วงเงินบัญชี: ฿{pre_cap/100:,.2f} ➡️ <b>฿{post_cap_c/100:,.0f}</b>\n"
+                f"• ปิด→เปิดแคมเปญที่วิ่งเมื่อวาน: <b>{kicked}/{total_target}</b>\n"
+                f"• (รอบที่ {attempts} ของเช้านี้)"
             )
-        else:
+            _notify_ads_paused(msg)
+        elif attempts in (1, 3, 6, 12, 24):
             msg = (
-                f"⚠️ <b>[07:30 Auto Reset แจ้งเตือน — เช็กด่วน!]</b>\n"
-                f"บัญชี: {acc_name} (หลังทำ: ฿{post_spent:,.2f} / ฿{post_cap:,.0f})\n"
-                f"• reset_ok={reset_ok} ({reset_err}) | cap_ok={cap_ok} ({cap_err})\n"
-                f"• รีสตาร์ตแคมเปญ: {reopened_count}/{len(target_camps)}"
+                f"⚠️ <b>[07:00 Auto Reset ยังไม่สมบูรณ์ — กำลังลองใหม่อัตโนมัติทุก 5 นาที]</b>\n"
+                f"รอบที่ {attempts}: ยอดใช้ไป ฿{post_spent_c/100:,.2f} / วงเงิน ฿{post_cap_c/100:,.0f}\n"
+                f"• reset_ok={reset_ok} cap_ok={cap_ok} kick_done={kick_done} เปิดไม่สำเร็จ={len(failed_ids)}\n"
+                f"• error: {'; '.join(errs)[:300] or '-'}\n"
+                f"• หมดเวลาลองใหม่ 09:00 — ถ้ายังไม่ผ่านให้ปลดลิมิตด้วยมือใน Ads Manager!"
             )
-        _notify_ads_paused(msg)
+            _notify_ads_paused(msg)
         return {
             "ok": all_ok,
-            "pre_spent": pre_spent,
-            "post_spent": post_spent,
-            "post_cap": post_cap,
-            "reopened": reopened_count,
-            "total_target": len(target_camps),
+            "attempt": attempts,
+            "pre_spent": pre_spent / 100.0,
+            "post_spent": post_spent_c / 100.0,
+            "post_cap": post_cap_c / 100.0,
+            "reopened": kicked,
+            "total_target": total_target,
+            "money_done": money_done,
+            "kick_done": kick_done,
+            "errors": errs,
         }
     except Exception as e:
-        return {"ok": False, "error": str(e)}
+        return {"ok": False, "error": str(e), "attempt": attempts}
+
 
 
 def run_ads_monitor_cycle(dry_run: bool = False) -> Dict[str, Any]:

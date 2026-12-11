@@ -33,10 +33,10 @@ assert pick_images_for_reply(
     intent="ASK_SIZE",
 ) == ["attachment_id:1857306062190394"], "T3 SIZE_CHART FAIL"
 
-# 4. Verified curated photo catalog (skirt, flare, rhinestone, branch, general)
-assert pick_images_for_reply([{"sender_role": "customer", "text": "ขอดูแบบกระโปรงหน่อยค่ะ"}], "ASK_STOCK_MODEL") == ["attachment_id:2526174217871126", "attachment_id:2134820130482245"]
-assert pick_images_for_reply([{"sender_role": "customer", "text": "ขอดูขาม้าหน่อยค่ะ"}], "ASK_STOCK_MODEL") == ["attachment_id:29138109175828179"]
-assert pick_images_for_reply([{"sender_role": "customer", "text": "ขอดูลายเพชรค่ะ"}], "ASK_STOCK_MODEL") == ["attachment_id:1014104184291093"]
+# 4. Photo policy (boss order, commits 564fb50/e7b1fff): ZERO product SKU photos (skirt/flare/rhinestone) — only verified size chart + branch storefront
+assert pick_images_for_reply([{"sender_role": "customer", "text": "ขอดูแบบกระโปรงหน่อยค่ะ"}], "ASK_STOCK_MODEL") == []
+assert pick_images_for_reply([{"sender_role": "customer", "text": "ขอดูขาม้าหน่อยค่ะ"}], "ASK_STOCK_MODEL") == []
+assert pick_images_for_reply([{"sender_role": "customer", "text": "ขอดูลายเพชรค่ะ"}], "ASK_STOCK_MODEL") == []
 assert pick_images_for_reply([{"sender_role": "customer", "text": "หน้าร้านอยู่ตรงไหนคะ"}], "ASK_BRANCH", branch="UDN") == ["attachment_id:1438370284538274"]
 assert pick_images_for_reply([{"sender_role": "customer", "text": "เอว 34 ค่ะ"}], "ASK_SIZE") == []
 
@@ -58,3 +58,20 @@ for sku in ("XRP01", "XRP70", "XRP71", "XRP53", "AR44", "XRP62", "AR189"):
     assert sku in TOP_SKU_VISUAL_CATALOG, f"T6 SKU MISSING: {sku}"
 
 print("ALL 12/12 P0 GUARDS & AI_SOLO CATALOG TESTS PASSED 100%!")
+
+# 13. Daily 07:00 ads reset MUST stay wired into the scheduler loop (commit fb9667d once silently removed it)
+_app_src = open(os.path.join(ROOT, "chatbot_module", "app.py"), encoding="utf-8").read()
+assert "check_and_reset_spend_cap_0800" in _app_src and "await asyncio.to_thread(check_and_reset_spend_cap_0800)" in _app_src, "T13 RESET NOT SCHEDULED"
+assert "guard_bubbles(" in _app_src and "seconds_since_human_admin(" in _app_src, "T13 REPLY GUARD NOT WIRED"
+
+# 14. Reply guard: mixed basket (long+short leg) must NEVER get pair price 2,100/2,400; no AI disclosure; no phantom price
+from reply_guard import guard_bubbles, seconds_since_human_admin
+_ctx = [{"sender_role": "customer", "text": "ขอขายาวหนึ่งตัวขาสั้นหนึ่งตัว"}]
+_o, _r = guard_bubbles(_ctx, ["โปรสี่ส่วน 2 ตัว 2,100 คุ้มมากค่ะ", "รับเป็นโอนหรือปลายทางดีคะ", "ขออภัยค่ะ AI ตอบ", "ราคา 1,777 บาทค่ะ"])
+assert _o == ["รับเป็นโอนหรือปลายทางดีคะ"], f"T14 FAIL {_o}"
+_o2, _ = guard_bubbles([{"sender_role": "customer", "text": "สนใจ"}], ["โปรสี่ส่วน 2 ตัว 2,100 คุ้มมากค่ะ"])
+assert _o2 == ["โปรสี่ส่วน 2 ตัว 2,100 คุ้มมากค่ะ"], "T14 same-model pair price must stay"
+_now = datetime.now(timezone.utc).isoformat()
+assert seconds_since_human_admin([{"sender_role": "admin", "text": "ขอชื่อที่อยู่ค่ะ", "created_at": _now}]) < 5
+assert seconds_since_human_admin([{"sender_role": "admin", "text": "คุณทำเครื่องหมายคำสั่งซื้อว่าจัดส่งแล้ว", "created_at": _now}]) is None
+print("T13-T14 reply guard + reset wiring OK")
