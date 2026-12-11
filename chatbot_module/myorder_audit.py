@@ -371,7 +371,16 @@ def run_audit_factory(date_from: str, date_to: str) -> Dict[str, Any]:
     real_underpaid: List[Dict[str, Any]] = []
     split_shipments: List[Dict[str, Any]] = []
     exact_dups_tg: List[Dict[str, Any]] = []
+    payment_swaps: List[Dict[str, Any]] = []
     daily: Dict[str, Dict[str, Any]] = {}
+
+    # Pre-index TG order dates per phone so delayed split-shipment check never steals another TG order's box!
+    tg_dates_by_phone: Dict[str, List[datetime]] = {}
+    for p in tg_rows:
+        if p["phone"]:
+            do = _parse_date_obj(p["order_date"])
+            if do:
+                tg_dates_by_phone.setdefault(p["phone"], []).append(do)
 
     matched_total = 0
     matched_by_name = 0
@@ -434,6 +443,66 @@ def run_audit_factory(date_from: str, date_to: str) -> Dict[str, Any]:
         uniq_active = { (m.get("tracking_no") or m["order_no"]): m for m in active_cands }
         mo_sum = sum(int(m.get("amount") or 0) for m in uniq_active.values())
 
+        # Payment method swap check (TG โอน <-> MyOrder ปลายทาง) on single-box or uniform-method matches
+        mo_methods = {m.get("payment_method") for m in uniq_active.values() if m.get("payment_method") and int(m.get("amount") or 0) >= 100}
+        if len(mo_methods) == 1:
+            mo_pm = next(iter(mo_methods))
+            tg_pm = p.get("payment_method") or ""
+            if (tg_pm == "โอน" and mo_pm == "ปลายทาง") or (tg_pm == "ปลายทาง" and mo_pm == "โอน"):
+                first_m = list(uniq_active.values())[0]
+                payment_swaps.append(
+                    {
+                        "order_date": dt,
+                        "customer_name": p["customer_name"],
+                        "phone": p["phone"],
+                        "admin": p["admin"],
+                        "amount": p["amount"],
+                        "myorder_amount": mo_sum,
+                        "tg_method": tg_pm,
+                        "myorder_method": mo_pm,
+                        "swap_type": "TGโอน→MOปลายทาง" if tg_pm == "โอน" else "TGปลายทาง→MOโอน",
+                        "tracking_no": first_m.get("tracking_no") or first_m["order_no"],
+                        "parcel_status": first_m.get("parcel_status") or "",
+                        "payment_status": first_m.get("payment_status") or "",
+                    }
+                )
+
+        # Delayed Split-Shipment check (+4 to +45 days): e.g. Sarinya 3,960 on 31/03 + 2,580 on 22/04 = 6,540!
+        delayed_matched = False
+        if mo_sum >= 300 and (p["amount"] - mo_sum) >= 50 and p["phone"] and p["phone"] in my_by_phone and d_obj:
+            shortfall_need = p["amount"] - mo_sum
+            other_tg_dates = [td for td in tg_dates_by_phone.get(p["phone"], []) if td != d_obj]
+            later_cands = []
+            for lm in my_by_phone[p["phone"]]:
+                lk = lm.get("tracking_no") or lm["order_no"]
+                if lk in uniq_active:
+                    continue
+                lmd = _parse_date_obj(lm.get("order_date") or "")
+                if not lmd:
+                    continue
+                diff_d = (lmd - d_obj).days
+                if 4 <= diff_d <= 45 and int(lm.get("amount") or 0) >= 50:
+                    # Make sure this later MyOrder bill isn't matching a separate TG order on that later date
+                    if not any(-1 <= (lmd - otd).days <= 3 for otd in other_tg_dates):
+                        later_cands.append((diff_d, lm))
+            # Check single delayed box or sum of delayed boxes matching shortfall
+            for diff_d, lm in later_cands:
+                if abs(int(lm.get("amount") or 0) - shortfall_need) <= 20:
+                    uniq_active[lm.get("tracking_no") or lm["order_no"]] = lm
+                    mo_sum += int(lm.get("amount") or 0)
+                    delayed_matched = True
+                    break
+            if not delayed_matched and len(later_cands) >= 2:
+                tot_later = sum(int(lm.get("amount") or 0) for _, lm in later_cands)
+                if abs(tot_later - shortfall_need) <= 20:
+                    for _, lm in later_cands:
+                        uniq_active[lm.get("tracking_no") or lm["order_no"]] = lm
+                    mo_sum += tot_later
+                    delayed_matched = True
+
+        # Zipcode parse guard (e.g., 10700 / 10150 when admin left amount blank in TG)
+        is_zipcode_bug = (p["amount"] >= 10000 and mo_sum <= 3000)
+
         if len(uniq_active) >= 2 and abs(mo_sum - p["amount"]) <= 20:
             split_shipments.append(
                 {
@@ -443,10 +512,11 @@ def run_audit_factory(date_from: str, date_to: str) -> Dict[str, Any]:
                     "tg_amount": p["amount"],
                     "myorder_sum": mo_sum,
                     "box_count": len(uniq_active),
+                    "delayed_split": delayed_matched,
                     "trackings": [m.get("tracking_no") or m["order_no"] for m in uniq_active.values()],
                 }
             )
-        elif mo_sum >= 300 and (p["amount"] - mo_sum) >= 50:
+        elif not is_zipcode_bug and mo_sum >= 300 and (p["amount"] - mo_sum) >= 50:
             drec["underpaid"] += 1
             real_underpaid.append(
                 {
@@ -500,11 +570,12 @@ def run_audit_factory(date_from: str, date_to: str) -> Dict[str, Any]:
         md_obj = _parse_date_obj(md_str)
         age_days = (now_dt.date() - md_obj).days if md_obj else 0
 
+        is_already_done = ("ชำระเงินแล้ว" in pay_st) or any(k in ps for k in ("รับพัสดุ", "นำจ่ายสำเร็จ", "จ่ายเงิน COD", "เซ็นรับ", "จัดส่งสำเร็จ"))
         if any(k in ps for k in ("ตีกลับ", "คืนผู้ส่ง", "ยกเลิก")):
             returned_or_cancelled.append(m)
         elif any(k in ps for k in ("ติดปัญหา", "นำจ่ายไม่สำเร็จ", "ไม่สำเร็จ", "ปฏิเสธ", "ติดต่อไม่ได้", "เลื่อน")):
             myorder_issues.append(m)
-        elif not trk and age_days >= 1:
+        elif not trk and age_days >= 1 and not is_already_done:
             no_tracking_ghost.append(m)
             myorder_issues.append(m)
         elif age_days >= 1 and any(k in ps for k in ("พิมพ์ใบส่งของแล้ว", "รอจัดส่ง", "รอรับพัสดุ")):
@@ -516,7 +587,12 @@ def run_audit_factory(date_from: str, date_to: str) -> Dict[str, Any]:
         if any(k in ps for k in ("รับพัสดุ", "นำจ่ายสำเร็จ", "จ่ายเงิน COD", "เซ็นรับ", "จัดส่งสำเร็จ")):
             myorder_delivered.append(m)
 
-        if age_days >= 4 and "รอชำระเงิน" in pay_st and m.get("payment_method") == "ปลายทาง":
+        if (
+            age_days >= 4
+            and "รอชำระเงิน" in pay_st
+            and m.get("payment_method") == "ปลายทาง"
+            and not any(k in ps for k in ("ตีกลับ", "คืนผู้ส่ง", "ยกเลิก", "พิมพ์ใบส่งของแล้ว"))
+        ):
             cod_unpaid_overdue.append(m)
 
         # Reverse audit (MyOrder -> Telegram): catch 1-baht free exchanges/reships & extra MyOrder bills not in TG!
@@ -588,6 +664,7 @@ def run_audit_factory(date_from: str, date_to: str) -> Dict[str, Any]:
             "returned_or_cancelled": len(returned_or_cancelled),
             "split_shipments": len(split_shipments),
             "exact_dups_tg": len(exact_dups_tg),
+            "payment_swaps": len(payment_swaps),
             "exchange_1baht": len(exchange_1baht),
             "extra_in_myorder": len(extra_in_myorder),
         },
@@ -599,11 +676,12 @@ def run_audit_factory(date_from: str, date_to: str) -> Dict[str, Any]:
             "cod_not_shipped": cod_not_shipped[:80],
             "stuck_printed": stuck_printed[:60],
             "no_tracking_ghost": no_tracking_ghost[:60],
-            "real_underpaid": real_underpaid[:60],
+            "real_underpaid": real_underpaid[:80],
             "cod_unpaid_overdue": cod_unpaid_overdue[:60],
             "returned_or_cancelled": returned_or_cancelled[:60],
-            "split_shipments": split_shipments[:60],
+            "split_shipments": split_shipments[:100],
             "exact_dups_tg": exact_dups_tg[:40],
+            "payment_swaps": payment_swaps[:100],
             "exchange_1baht": exchange_1baht[:60],
             "extra_in_myorder": extra_in_myorder[:60],
         },
