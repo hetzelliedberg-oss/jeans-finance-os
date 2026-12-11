@@ -428,8 +428,8 @@ async def process_customer_turn(psid: str, trigger_type: str = "INSTANT_REPLY") 
             log_grill(psid, conv.get("customer_name", "ลูกค้า"), trigger_type, "BLOCK", "All follow-up stages exhausted/closed", [])
             return {"decision": "BLOCK", "reason": "Follow-up exhausted / closed"}
 
-        # Wire ONLY visually verified permanent Meta attachment_ids (size chart, branch photos, verified product photos)
-        image_urls: List[str] = pick_images_for_reply(brain_messages, intent, branch, ad_post_text, is_followup)
+        # STRICT ZERO-PHOTO POLICY (Boss order 2026-12-11): NEVER auto-send product/branch/chart images from AI!
+        image_urls: List[str] = []
         dry_run = get_bool_setting("dry_run_mode", True)
         send_res = await meta_client.send_3enter_sequence(psid, bubbles, dry_run=dry_run, image_urls=image_urls)
 
