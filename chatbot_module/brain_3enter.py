@@ -1238,8 +1238,10 @@ def pick_image_for_reply(
 
 
 def _resolve_fast_model(settings: Dict[str, str]) -> str:
-    m = (settings.get("gemini_model") or os.getenv("GEMINI_MODEL", "gemini-2.5-flash")).strip()
-    return "gemini-2.5-flash" if (not m or m in ("gemini-3.8-flash", "gemini-3-flash-preview")) else m
+    m = (settings.get("gemini_model") or os.getenv("GEMINI_MODEL", "gemini-3.7-flash")).strip()
+    if not m or m in ("gemini-3.8-flash", "gemini-3-flash-preview", "gemini-2.5-flash"):
+        return "gemini-3.7-flash"
+    return m
 
 
 def get_gemini_api_keys(settings: Optional[Dict[str, Any]] = None) -> List[str]:
@@ -1316,7 +1318,7 @@ def analyze_customer_image_with_gemini(image_url: str) -> Optional[Dict[str, Any
             '"amount": 0} '
             "กฎเหล็ก: ห้ามเดารหัส SKU ถ้าไม่เหมือนจุดเด่นชัดเจน (<85% ให้ใส่ sku=\"\"), visible_price ใส่เฉพาะเลขราคาที่เห็นเขียนในภาพจริง!"
         )
-        for cand_model in dict.fromkeys([model_name, "gemini-2.5-flash"]):
+        for cand_model in dict.fromkeys([model_name, "gemini-3.7-flash", "gemini-3.6-flash", "gemini-2.5-flash"]):
             for api_key in api_keys:
                 try:
                     client = genai.Client(api_key=api_key, http_options={"api_version": "v1beta"})

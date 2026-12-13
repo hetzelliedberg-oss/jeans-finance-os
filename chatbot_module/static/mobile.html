@@ -305,17 +305,23 @@ async function loadSummary(){
     document.getElementById('valAov').textContent = `฿${fmt(d.aov)}`;
     document.getElementById('valPending').textContent = `อัพเซล ≥2 ตัว ${d.multi_item_pct||0}% • โอน ${fmt(d.pending_transfer_count)}`;
 
-    document.getElementById('campaignsList').innerHTML = (d.campaigns||[]).map(c=>`
-      <div class="list-card">
+    document.getElementById('campaignsList').innerHTML = (d.campaigns||[]).map(c=>{
+      const badgeCls = c.flag==='BLEEDER'?'bleed':(c.flag==='WINNER'||c.flag==='HIGH_ROAS_KEEP'?'won':'');
+      const badgeTxt = c.flag==='HIGH_ROAS_KEEP' ? '💎 ทักแพงแต่ ROAS ดี (ห้ามปิด)' : (c.flag==='BLEEDER' ? (c.red_days>=2 ? `🚨 แพงมา ${c.red_days} วันติด!` : '🔥 ดูดเงิน') : (c.flag==='WINNER' ? '✅ ทำเงิน' : 'ปกติ'));
+      const roasTxt = c.roas > 0 ? ` • ROAS <b>${c.roas}x</b>` : '';
+      const cppTxt = c.purchases > 0 ? ` • ซื้อ <b>${c.purchases}</b> (฿${fmt(c.cpp)}/ซื้อ)` : '';
+      return `
+      <div class="list-card" style="${c.red_days>=2 && c.flag==='BLEEDER' ? 'border-left:4px solid #dc2626;' : ''}">
         <div class="row-between">
           <b style="font-size:13px;">${c.name}</b>
           <div style="display:flex;gap:6px;align-items:center;">
-            <span class="badge ${c.flag==='BLEEDER'?'bleed':(c.flag==='WINNER'?'won':'')}">${c.flag==='BLEEDER'?'🔥 ดูดเงิน':(c.flag==='WINNER'?'✅ ทำเงิน':'ปกติ')}</span>
+            <span class="badge ${badgeCls}">${badgeTxt}</span>
             ${c.flag==='BLEEDER' && c.id ? `<button class="btn-sm" style="background:#dc2626;" onclick="pauseBleeder('${c.id}','${(c.name||'').replace(/'/g,'')}',this)">⏸️ ปิดแอด</button>` : ''}
           </div>
         </div>
-        <div style="font-size:12px;color:#4b5563;margin-top:4px;">ใช้ไป <b>฿${fmt(c.spend)}</b> • ทัก <b>${c.leads}</b> • CPR <b>฿${c.cpr}</b></div>
-      </div>`).join('') || '<div class="sub">ยังไม่มีข้อมูลแคมเปญ</div>';
+        <div style="font-size:12px;color:#4b5563;margin-top:4px;">ใช้ไป <b>฿${fmt(c.spend)}</b> • ทัก <b>${c.leads}</b> • เม้น <b>${c.comments||0}</b> • CPR <b>฿${c.cpr}</b>${roasTxt}${cppTxt}</div>
+      </div>`;
+    }).join('') || '<div class="sub">ยังไม่มีข้อมูลแคมเปญ</div>';
 
     document.getElementById('hotLeadsList').innerHTML = (d.hot_leads||[]).map(h=>`
       <div class="list-card">

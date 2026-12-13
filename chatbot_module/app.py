@@ -1,6 +1,8 @@
 """Jeans Around 24/7 Cloud AI Sales Chatbot (3-Enter + Grill Guard + Ad/Chat Learning)."""
 
 import asyncio
+import json
+import logging
 import os
 import re
 import sys
@@ -8,6 +10,8 @@ import time
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
+
+logger = logging.getLogger("jeans_chatbot")
 
 from dotenv import load_dotenv
 from fastapi import FastAPI, File, HTTPException, Query, Request, Response, UploadFile
@@ -405,15 +409,16 @@ async def process_customer_turn(psid: str, trigger_type: str = "INSTANT_REPLY") 
             ad_post_text = f"{vip_note}\n{ad_post_text}".strip()
 
         if trigger_type == "INSTANT_REPLY":
-            # Prevent 6x spam when customer sends 5-6 product photos in 10 seconds (Bom Simaporn fix)
+            # 1-second instant reply! Only 5s dedup if customer fires 6 photos in 3 seconds (Bom Simaporn fix)
             _lbt = parse_iso_dt(conv.get("last_bot_msg_at"))
-            if _lbt and (datetime.now(timezone.utc) - _lbt).total_seconds() < 15:
-                log_grill(psid, conv.get("customer_name", "ลูกค้า"), trigger_type, "BLOCK", "Bot replied <15s ago (photo-burst anti-spam)", [])
-                return {"decision": "BLOCK", "reason": "photo_burst_cooldown_15s"}
-            _since = seconds_since_human_admin(messages)
-            if _since is not None and _since < ADMIN_YIELD_SEC:
-                log_grill(psid, conv.get("customer_name", "ลูกค้า"), trigger_type, "YIELD_TO_ADMIN", f"Human admin spoke {int(_since)}s ago -> brief yield", [])
-                return {"decision": "BLOCK", "reason": "yield_to_admin"}
+            if _lbt and (datetime.now(timezone.utc) - _lbt).total_seconds() < 5:
+                log_grill(psid, conv.get("customer_name", "ลูกค้า"), trigger_type, "BLOCK", "Bot replied <5s ago (photo-burst dedup)", [])
+                return {"decision": "BLOCK", "reason": "photo_burst_cooldown_5s"}
+            if ADMIN_YIELD_SEC > 0:
+                _since = seconds_since_human_admin(messages)
+                if _since is not None and _since < ADMIN_YIELD_SEC:
+                    log_grill(psid, conv.get("customer_name", "ลูกค้า"), trigger_type, "YIELD_TO_ADMIN", f"Human admin spoke {int(_since)}s ago -> brief yield", [])
+                    return {"decision": "BLOCK", "reason": "yield_to_admin"}
 
         bubbles = await asyncio.to_thread(
             generate_3enter_reply,
@@ -1066,9 +1071,9 @@ async def followup_loop() -> None:
                     rows = conn.execute(
                         "SELECT psid, next_followup_at, last_customer_msg_at FROM conversations WHERE status IN ('WAITING_REPLY') AND next_followup_at IS NOT NULL"
                     ).fetchall()
-                    # Also auto-arm 8-step follow-up for unclosed ADMIN_REPLIED chats idle >10 min inside 23h window
+                    # Also auto-arm 8-step follow-up for ALL unclosed ADMIN_REPLIED / SYNCED_OLD chats idle >=5 min inside 23h window
                     idle_admin_rows = conn.execute(
-                        "SELECT psid, last_customer_msg_at, last_admin_msg_at, followup_stage FROM conversations WHERE status = 'ADMIN_REPLIED' AND last_customer_msg_at IS NOT NULL"
+                        "SELECT psid, last_customer_msg_at, last_admin_msg_at, followup_stage FROM conversations WHERE status IN ('ADMIN_REPLIED', 'SYNCED_OLD') AND last_customer_msg_at IS NOT NULL"
                     ).fetchall()
                     sla_rows = conn.execute(
                         "SELECT psid, customer_name, branch, ad_name, status, last_customer_msg_at FROM conversations WHERE status IN ('HANDOFF', 'HANDOFF_ALERTED', 'OPEN') AND last_customer_msg_at IS NOT NULL"
@@ -1079,7 +1084,7 @@ async def followup_loop() -> None:
                 for iar in idle_admin_rows:
                     lc_d = parse_iso_dt(iar["last_customer_msg_at"])
                     la_d = parse_iso_dt(iar["last_admin_msg_at"])
-                    if lc_d and (now_dt - lc_d).total_seconds() <= 82800 and (not la_d or (now_dt - la_d).total_seconds() >= 600):
+                    if lc_d and (now_dt - lc_d).total_seconds() <= 82800 and (not la_d or (now_dt - la_d).total_seconds() >= 300):
                         upsert_conversation({"psid": iar["psid"], "status": "WAITING_REPLY", "next_followup_at": utc_now_iso()})
                 for ur in unbilled_rows:
                     u_dt = parse_iso_dt(ur["last_customer_msg_at"])
@@ -1627,12 +1632,56 @@ def _fetch_real_meta_ads_stats(date_from: str, date_to: str, online_only: bool =
             params={
                 "time_range": json.dumps({"since": date_from, "until": date_to}),
                 "level": "campaign",
-                "fields": "campaign_id,campaign_name,spend,actions",
+                "fields": "campaign_id,campaign_name,spend,actions,action_values,purchase_roas",
                 "limit": 100,
                 "access_token": tok,
             },
             timeout=15,
         )
+        # Fetch 4-day daily history to detect consecutive red-flag bleed streaks (1d / 2d / 3d / 4d)
+        streak_map: Dict[str, int] = {}
+        try:
+            end_d = datetime.strptime(date_to[:10], "%Y-%m-%d")
+            st_4d = (end_d - timedelta(days=3)).strftime("%Y-%m-%d")
+            rd = _req.get(
+                f"https://graph.facebook.com/v21.0/{ad_acct}/insights",
+                params={
+                    "time_range": json.dumps({"since": st_4d, "until": date_to[:10]}),
+                    "level": "campaign",
+                    "time_increment": 1,
+                    "fields": "campaign_id,date_start,spend,actions,purchase_roas",
+                    "limit": 300,
+                    "access_token": tok,
+                },
+                timeout=15,
+            )
+            if rd.ok:
+                by_cid: Dict[str, List[Dict[str, Any]]] = {}
+                for dr in (rd.json().get("data") or []):
+                    by_cid.setdefault(dr.get("campaign_id") or "", []).append(dr)
+                for cid, drows in by_cid.items():
+                    drows.sort(key=lambda x: x.get("date_start") or "", reverse=True)
+                    stk = 0
+                    for dr in drows:
+                        dsp = float(dr.get("spend") or 0)
+                        if dsp < 200:
+                            continue
+                        dl = 0
+                        for a in (dr.get("actions") or []):
+                            if a.get("action_type") == "onsite_conversion.messaging_conversation_started_7d":
+                                dl = int(float(a.get("value") or 0))
+                        droas = 0.0
+                        for pr in (dr.get("purchase_roas") or []):
+                            droas = max(droas, float(pr.get("value") or 0))
+                        dcpr = (dsp / dl) if dl > 0 else dsp
+                        if (dl == 0 or dcpr >= 120) and droas < 2.5:
+                            stk += 1
+                        else:
+                            break
+                    streak_map[cid] = stk
+        except Exception:
+            pass
+
         if rc.ok:
             camps = []
             online_spend = 0.0
@@ -1643,15 +1692,28 @@ def _fetch_real_meta_ads_stats(date_from: str, date_to: str, online_only: bool =
                 if csp <= 0:
                     continue
                 cname = str(crow.get("campaign_name") or "-")
+                cid = crow.get("campaign_id") or ""
                 is_branch = any(k in cname.lower() for k in BRANCH_KW)
-                cl = 0
-                cm = 0
+                cl, cm, purch, purch_val = 0, 0, 0, 0.0
                 for a in (crow.get("actions") or []):
                     at = a.get("action_type")
                     if at == "onsite_conversion.messaging_conversation_started_7d":
                         cl = int(float(a.get("value") or 0))
                     elif at == "comment":
                         cm = int(float(a.get("value") or 0))
+                    elif at in ("omni_purchase", "purchase", "onsite_conversion.purchase"):
+                        purch = max(purch, int(float(a.get("value") or 0)))
+                for av in (crow.get("action_values") or []):
+                    if av.get("action_type") in ("omni_purchase", "purchase", "onsite_conversion.purchase"):
+                        purch_val = max(purch_val, float(av.get("value") or 0))
+                croas = 0.0
+                for pr in (crow.get("purchase_roas") or []):
+                    croas = max(croas, float(pr.get("value") or 0))
+                if croas == 0.0 and purch_val > 0 and csp > 0:
+                    croas = round(purch_val / csp, 2)
+                else:
+                    croas = round(croas, 2)
+                cpp = round(csp / purch, 0) if purch > 0 else 0
                 if is_branch:
                     branch_spend += csp
                     if online_only:
@@ -1661,14 +1723,27 @@ def _fetch_real_meta_ads_stats(date_from: str, date_to: str, online_only: bool =
                 if csp < 50:
                     continue
                 ccpr = round(csp / cl, 1) if cl > 0 else round(csp, 1)
-                flag = "BLEEDER" if (csp >= 350 and (cl == 0 or ccpr >= 120)) else ("WINNER" if (cl >= 3 and ccpr <= 80) else "OK")
+                red_days = streak_map.get(cid, 0)
+                # Anti-Illusion Verdict: expensive CPR but HIGH ROAS (>=2.5x) -> DO NOT PAUSE!
+                if ccpr >= 120 and croas >= 2.5:
+                    flag = "HIGH_ROAS_KEEP"
+                elif csp >= 350 and (cl == 0 or ccpr >= 120) and croas < 2.5:
+                    flag = "BLEEDER"
+                elif (cl >= 3 and ccpr <= 80) or croas >= 3.5:
+                    flag = "WINNER"
+                else:
+                    flag = "OK"
                 camps.append({
-                    "id": crow.get("campaign_id") or "",
+                    "id": cid,
                     "name": cname,
                     "spend": round(csp, 0),
                     "leads": cl,
                     "comments": cm,
                     "cpr": ccpr,
+                    "purchases": purch,
+                    "cpp": cpp,
+                    "roas": croas,
+                    "red_days": red_days,
                     "flag": flag,
                 })
             camps.sort(key=lambda x: x["spend"], reverse=True)
@@ -1805,21 +1880,25 @@ async def api_mobile_summary(days: int = 1, date_from: Optional[str] = None, dat
                     or 0
                 )
                 for r in fconn.execute(
-                    "SELECT id, COALESCE(NULLIF(customer_name,''), sender_name, '-') AS customer_name, total_sales AS amount, payment_method, phone, order_time AS created_at, raw_text FROM orders WHERE source_channel = 'online' ORDER BY order_date DESC, id DESC LIMIT 20"
+                    "SELECT id, sender_name, total_sales AS amount, payment_method, order_time AS created_at, raw_text FROM orders WHERE source_channel = 'online' AND order_date >= ? AND order_date <= ? ORDER BY order_date DESC, id DESC LIMIT 20",
+                    (since_bkk_date, until_bkk_date),
                 ).fetchall():
+                    raw_t = r["raw_text"] or ""
                     item_line = ""
-                    for ln in (r["raw_text"] or "").splitlines():
+                    for ln in raw_t.splitlines():
                         if "จำนวน" in ln or "รหัส" in ln or "AR" in ln or "XRP" in ln or "XP" in ln:
                             item_line = ln.strip()[:80]
                             break
+                    nm_m = re.search(r"ชื่อ\s*:?\s*([^\n]+)", raw_t)
+                    ph_m = re.search(r"0[689]\d[\-\s]?\d{3}[\-\s]?\d{4}", raw_t)
                     fin_recent_orders.append(
                         {
                             "id": r["id"],
-                            "customer_name": r["customer_name"],
+                            "customer_name": (nm_m.group(1).strip() if nm_m else (r["sender_name"] or "-")),
                             "items": item_line or f"ออเดอร์ออนไลน์ ({r['payment_method'] or '-'})",
                             "amount": int(round(float(r["amount"] or 0))),
                             "payment_method": r["payment_method"] or "-",
-                            "phone": r["phone"] or "-",
+                            "phone": (ph_m.group(0) if ph_m else "-"),
                             "created_at": r["created_at"] or "",
                         }
                     )

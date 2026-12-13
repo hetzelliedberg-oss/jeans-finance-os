@@ -3,7 +3,7 @@ import re
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
-ADMIN_YIELD_SEC = 15
+ADMIN_YIELD_SEC = 0
 MULTI_COLOR_RE = re.compile(r"XRP70|สี่ส่วน|สีฟ้า.*สีดำ|สีดำ.*สีฟ้า|2\s*สี|สองสี", re.I)
 ANOTHER_COLOR_RE = re.compile(r"(รับเพิ่ม|เอาเพิ่ม|จัดเพิ่ม)?อีกสี")
 STD_PRICES = {990, 1090, 1100, 1190, 1290, 1390, 1590, 1999, 2100, 2200, 2300, 2380, 2400}
