@@ -208,9 +208,17 @@ def parse_order_items(text: str, sku_cost_map: Dict[str, float]) -> List[Dict[st
         base_sku = f"{prefix}{num}"
         if unit_cost == 0.0 and base_sku in sku_cost_map:
             unit_cost = sku_cost_map[base_sku]
+        embedded_qty = None
+        if unit_cost == 0.0 and len(num) >= 3 and re.match(r"^(?:สี|ตัว|ชิ้น)", suffix):
+            cand_sku = f"{prefix}{num[:-1]}"
+            if cand_sku in sku_cost_map:
+                sku = cand_sku
+                unit_cost = sku_cost_map[cand_sku]
+                if num[-1].isdigit() and int(num[-1]) >= 1:
+                    embedded_qty = int(num[-1])
 
         # Quantity in this segment
-        qty = 1
+        qty = embedded_qty if embedded_qty is not None else 1
         if "สองสี" in segment or "2สี" in segment or "2ตัว" in segment:
             qty = 2
         elif "สามสี" in segment or "3สี" in segment or "3ตัว" in segment:
@@ -424,6 +432,13 @@ def parse_structured_storefront_order(text: str, sku_cost_map: Dict[str, float],
     raw_sizes = [s.strip() for s in re.split(r'[/,]\s*', sz_line) if s.strip()]
     if len(raw_skus) == 1 and len(raw_sizes) > 1:
         raw_skus = raw_skus * len(raw_sizes)
+
+    # Also capture freebie SKUs written on a separate line (e.g. "(**แถมเสื้อJA001 M 1 ตัว)")
+    for extra_line in t.splitlines():
+        if "แถม" in extra_line and extra_line.strip() not in sku_line:
+            freebie_skus = re.findall(r'(?:XRP|AR|JA|XP|XR)\s*\d+', extra_line, flags=re.IGNORECASE)
+            for fsku in freebie_skus:
+                raw_skus.append(re.sub(r'\s+', '', fsku).upper())
 
     items = []
     for idx, s in enumerate(raw_skus):
