@@ -405,10 +405,14 @@ async def process_customer_turn(psid: str, trigger_type: str = "INSTANT_REPLY") 
             ad_post_text = f"{vip_note}\n{ad_post_text}".strip()
 
         if trigger_type == "INSTANT_REPLY":
+            # Prevent 6x spam when customer sends 5-6 product photos in 10 seconds (Bom Simaporn fix)
+            _lbt = parse_iso_dt(conv.get("last_bot_msg_at"))
+            if _lbt and (datetime.now(timezone.utc) - _lbt).total_seconds() < 15:
+                log_grill(psid, conv.get("customer_name", "ลูกค้า"), trigger_type, "BLOCK", "Bot replied <15s ago (photo-burst anti-spam)", [])
+                return {"decision": "BLOCK", "reason": "photo_burst_cooldown_15s"}
             _since = seconds_since_human_admin(messages)
             if _since is not None and _since < ADMIN_YIELD_SEC:
-                log_grill(psid, conv.get("customer_name", "ลูกค้า"), trigger_type, "YIELD_TO_ADMIN", f"Human admin spoke {int(_since)}s ago -> bot yields (no double-talk)", [])
-                asyncio.create_task(_retry_after_yield(psid, int(ADMIN_YIELD_SEC - _since) + 5))
+                log_grill(psid, conv.get("customer_name", "ลูกค้า"), trigger_type, "YIELD_TO_ADMIN", f"Human admin spoke {int(_since)}s ago -> brief yield", [])
                 return {"decision": "BLOCK", "reason": "yield_to_admin"}
 
         bubbles = await asyncio.to_thread(
@@ -1062,12 +1066,21 @@ async def followup_loop() -> None:
                     rows = conn.execute(
                         "SELECT psid, next_followup_at, last_customer_msg_at FROM conversations WHERE status IN ('WAITING_REPLY') AND next_followup_at IS NOT NULL"
                     ).fetchall()
+                    # Also auto-arm 8-step follow-up for unclosed ADMIN_REPLIED chats idle >10 min inside 23h window
+                    idle_admin_rows = conn.execute(
+                        "SELECT psid, last_customer_msg_at, last_admin_msg_at, followup_stage FROM conversations WHERE status = 'ADMIN_REPLIED' AND last_customer_msg_at IS NOT NULL"
+                    ).fetchall()
                     sla_rows = conn.execute(
                         "SELECT psid, customer_name, branch, ad_name, status, last_customer_msg_at FROM conversations WHERE status IN ('HANDOFF', 'HANDOFF_ALERTED', 'OPEN') AND last_customer_msg_at IS NOT NULL"
                     ).fetchall()
                     unbilled_rows = conn.execute(
                         "SELECT psid, customer_name, branch, ad_name, last_customer_msg_at FROM conversations WHERE status IN ('ADMIN_REPLIED', 'WAITING_REPLY', 'HANDOFF', 'HANDOFF_ALERTED', 'HANDOFF_CRITICAL') AND last_customer_msg_at IS NOT NULL"
                     ).fetchall()
+                for iar in idle_admin_rows:
+                    lc_d = parse_iso_dt(iar["last_customer_msg_at"])
+                    la_d = parse_iso_dt(iar["last_admin_msg_at"])
+                    if lc_d and (now_dt - lc_d).total_seconds() <= 82800 and (not la_d or (now_dt - la_d).total_seconds() >= 600):
+                        upsert_conversation({"psid": iar["psid"], "status": "WAITING_REPLY", "next_followup_at": utc_now_iso()})
                 for ur in unbilled_rows:
                     u_dt = parse_iso_dt(ur["last_customer_msg_at"])
                     if not u_dt or u_dt < BOT_STARTED_AT:
@@ -1591,97 +1604,117 @@ async def mobile_dashboard_page():
 _META_ADS_CACHE: Dict[int, Dict[str, Any]] = {}
 
 
-def _fetch_real_meta_ads_stats(days: int) -> Dict[str, Any]:
-    """Fetch 100% real Meta Ads spend, messaging leads, CPR, and top campaigns (cached 120s)."""
+def _fetch_real_meta_ads_stats(date_from: str, date_to: str, online_only: bool = True) -> Dict[str, Any]:
+    """Fetch 100% real Meta Ads spend, messaging leads, CPR, and campaigns for ANY date range (ONLINE-ONLY ROAS by default, cached 120s)."""
     import time as _t
     import requests as _req
 
+    BRANCH_KW = ("ขอนแก่น", "โคราช", "อุดร", "kkc", "korat", "udn")
+    cache_key = f"{date_from}:{date_to}:{online_only}"
     now_ts = _t.time()
-    cached = _META_ADS_CACHE.get(days)
+    cached = _META_ADS_CACHE.get(cache_key)
     if cached and (now_ts - cached.get("_ts", 0)) < 120:
         return cached
 
     tok = meta_client.get_user_token()
     ad_acct = meta_client.ad_account_id or "act_703804833399837"
-    preset = "today" if days == 1 else ("last_7d" if days <= 7 else "last_30d")
-    out: Dict[str, Any] = {"_ts": now_ts, "ad_spend": 0.0, "meta_leads": 0, "cpr": 0.0, "campaigns": []}
+    out: Dict[str, Any] = {"_ts": now_ts, "ad_spend": 0.0, "branch_ad_spend": 0.0, "meta_leads": 0, "cpr": 0.0, "campaigns": []}
     if not tok:
         return out
     try:
-        r = _req.get(
-            f"https://graph.facebook.com/v21.0/{ad_acct}/insights",
-            params={"date_preset": preset, "fields": "spend,actions", "access_token": tok},
-            timeout=10,
-        )
-        if r.ok:
-            row = (r.json().get("data") or [{}])[0]
-            spend = float(row.get("spend") or 0)
-            leads = 0
-            for a in (row.get("actions") or []):
-                if a.get("action_type") == "onsite_conversion.messaging_conversation_started_7d":
-                    leads = int(float(a.get("value") or 0))
-            out["ad_spend"] = round(spend, 2)
-            out["meta_leads"] = leads
-            out["cpr"] = round(spend / leads, 1) if leads > 0 else 0.0
-
         rc = _req.get(
             f"https://graph.facebook.com/v21.0/{ad_acct}/insights",
             params={
-                "date_preset": preset,
+                "time_range": json.dumps({"since": date_from, "until": date_to}),
                 "level": "campaign",
                 "fields": "campaign_id,campaign_name,spend,actions",
-                "limit": 25,
+                "limit": 100,
                 "access_token": tok,
             },
-            timeout=10,
+            timeout=15,
         )
         if rc.ok:
             camps = []
+            online_spend = 0.0
+            branch_spend = 0.0
+            online_leads = 0
             for crow in (rc.json().get("data") or []):
                 csp = float(crow.get("spend") or 0)
+                if csp <= 0:
+                    continue
+                cname = str(crow.get("campaign_name") or "-")
+                is_branch = any(k in cname.lower() for k in BRANCH_KW)
+                cl = 0
+                cm = 0
+                for a in (crow.get("actions") or []):
+                    at = a.get("action_type")
+                    if at == "onsite_conversion.messaging_conversation_started_7d":
+                        cl = int(float(a.get("value") or 0))
+                    elif at == "comment":
+                        cm = int(float(a.get("value") or 0))
+                if is_branch:
+                    branch_spend += csp
+                    if online_only:
+                        continue
+                online_spend += csp
+                online_leads += cl
                 if csp < 50:
                     continue
-                cl = 0
-                for a in (crow.get("actions") or []):
-                    if a.get("action_type") == "onsite_conversion.messaging_conversation_started_7d":
-                        cl = int(float(a.get("value") or 0))
                 ccpr = round(csp / cl, 1) if cl > 0 else round(csp, 1)
                 flag = "BLEEDER" if (csp >= 350 and (cl == 0 or ccpr >= 120)) else ("WINNER" if (cl >= 3 and ccpr <= 80) else "OK")
                 camps.append({
                     "id": crow.get("campaign_id") or "",
-                    "name": crow.get("campaign_name") or "-",
+                    "name": cname,
                     "spend": round(csp, 0),
                     "leads": cl,
+                    "comments": cm,
                     "cpr": ccpr,
                     "flag": flag,
                 })
             camps.sort(key=lambda x: x["spend"], reverse=True)
-            out["campaigns"] = camps[:8]
+            out["ad_spend"] = round(online_spend, 2)
+            out["branch_ad_spend"] = round(branch_spend, 2)
+            out["meta_leads"] = online_leads
+            out["cpr"] = round(online_spend / online_leads, 1) if online_leads > 0 else 0.0
+            out["campaigns"] = camps[:20]
     except Exception as e:
         logger.warning("Meta ads stats fetch error: %s", e)
 
-    _META_ADS_CACHE[days] = out
+    _META_ADS_CACHE[cache_key] = out
     return out
 
 
 @app.get("/api/mobile-summary")
-async def api_mobile_summary(days: int = 7):
-    """100% real fact Owner Command Center: Meta Ads real spend/leads/ROAS + finance_hub.db orders + actionable hot leads."""
+async def api_mobile_summary(days: int = 1, date_from: Optional[str] = None, date_to: Optional[str] = None):
+    """100% real fact Owner Command Center: ONLINE-ONLY Meta Ads spend/leads/ROAS + flexible date range + finance_hub.db orders."""
     import sqlite3
     from db import get_conn, list_learned_patterns
-    days = max(1, min(int(days or 7), 90))
     bkk_now = datetime.now(BKK_TZ)
-    if days == 1:
-        since_dt = bkk_now.replace(hour=0, minute=0, second=0, microsecond=0)
-        prev_since_dt = since_dt - timedelta(days=1)
+    today_str = bkk_now.strftime("%Y-%m-%d")
+    if date_from and date_to:
+        since_bkk_date = date_from[:10]
+        until_bkk_date = date_to[:10]
+        d1 = datetime.strptime(since_bkk_date, "%Y-%m-%d").replace(tzinfo=BKK_TZ)
+        d2 = datetime.strptime(until_bkk_date, "%Y-%m-%d").replace(tzinfo=BKK_TZ)
+        span_days = max(1, (d2 - d1).days + 1)
+        since_dt = d1
+        prev_since_dt = d1 - timedelta(days=span_days)
+    elif int(days) == 0:
+        yday = (bkk_now - timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
+        since_dt = yday
+        since_bkk_date = yday.strftime("%Y-%m-%d")
+        until_bkk_date = since_bkk_date
+        prev_since_dt = yday - timedelta(days=1)
     else:
+        days = max(1, min(int(days or 1), 90))
         since_dt = (bkk_now - timedelta(days=days - 1)).replace(hour=0, minute=0, second=0, microsecond=0)
+        since_bkk_date = since_dt.strftime("%Y-%m-%d")
+        until_bkk_date = today_str
         prev_since_dt = since_dt - timedelta(days=days)
     since_bkk_iso = since_dt.isoformat()
-    since_bkk_date = since_dt.strftime("%Y-%m-%d")
     prev_bkk_date = prev_since_dt.strftime("%Y-%m-%d")
 
-    meta_stats = await asyncio.to_thread(_fetch_real_meta_ads_stats, days)
+    meta_stats = await asyncio.to_thread(_fetch_real_meta_ads_stats, since_bkk_date, until_bkk_date, True)
 
     with get_conn() as conn:
         db_leads = conn.execute(
@@ -1753,8 +1786,8 @@ async def api_mobile_summary(days: int = 7):
                 fconn = sqlite3.connect(fin_path, timeout=5.0)
                 fconn.row_factory = sqlite3.Row
                 frow = fconn.execute(
-                    "SELECT COUNT(*), COALESCE(SUM(total_sales), 0), SUM(CASE WHEN total_pieces >= 2 OR total_sales >= 1500 THEN 1 ELSE 0 END) FROM orders WHERE source_channel = 'online' AND order_date >= ?",
-                    (since_bkk_date,),
+                    "SELECT COUNT(*), COALESCE(SUM(total_sales), 0), SUM(CASE WHEN total_pieces >= 2 OR total_sales >= 1500 THEN 1 ELSE 0 END) FROM orders WHERE source_channel = 'online' AND order_date >= ? AND order_date <= ?",
+                    (since_bkk_date, until_bkk_date),
                 ).fetchone()
                 fin_orders_cnt = int(frow[0] or 0)
                 fin_orders_sales = int(round(float(frow[1] or 0)))
@@ -1766,8 +1799,8 @@ async def api_mobile_summary(days: int = 7):
                 fin_prev_sales = int(round(float(fprev[0] or 0)))
                 fin_transfer = int(
                     fconn.execute(
-                        "SELECT COUNT(*) FROM orders WHERE source_channel = 'online' AND payment_method = 'โอน' AND order_date >= ?",
-                        (since_bkk_date,),
+                        "SELECT COUNT(*) FROM orders WHERE source_channel = 'online' AND payment_method = 'โอน' AND order_date >= ? AND order_date <= ?",
+                        (since_bkk_date, until_bkk_date),
                     ).fetchone()[0]
                     or 0
                 )

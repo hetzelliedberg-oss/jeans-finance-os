@@ -51,10 +51,17 @@
   <div id="sec-summary" class="section active">
     <h1>Command Center (เลขจริง 100%)</h1>
     <div id="headline" class="sub">กำลังดึงยอดขายจริง + ค่าแอด Meta สด...</div>
-    <div class="tabs-range">
+    <div class="tabs-range" style="flex-wrap:wrap;">
       <button class="rbtn active" data-d="1" onclick="setDays(1)">วันนี้</button>
+      <button class="rbtn" data-d="0" onclick="setDays(0)">เมื่อวาน</button>
       <button class="rbtn" data-d="7" onclick="setDays(7)">7 วัน</button>
       <button class="rbtn" data-d="30" onclick="setDays(30)">30 วัน</button>
+    </div>
+    <div style="display:flex;gap:6px;align-items:center;margin-bottom:12px;">
+      <input type="date" id="dateFrom" style="margin:0;padding:6px 8px;font-size:12px;" />
+      <span style="font-size:12px;color:#6b7280;">ถึง</span>
+      <input type="date" id="dateTo" style="margin:0;padding:6px 8px;font-size:12px;" />
+      <button class="btn-sm" onclick="applyCustomRange()">ดูช่วงนี้</button>
     </div>
     <div class="grid">
       <div class="card">
@@ -63,9 +70,9 @@
         <div class="note good" id="valGrowth">-</div>
       </div>
       <div class="card">
-        <div class="lbl">ROAS จริง (Meta สด)</div>
+        <div class="lbl">ROAS ออนไลน์จริง (หักแอดสาขาแล้ว)</div>
         <div class="val" id="valRoas">0x</div>
-        <div class="note" id="valSpend">ค่าแอด ฿0 • CPR ฿0</div>
+        <div class="note" id="valSpend">ค่าแอดออนไลน์ ฿0 • CPR ฿0</div>
       </div>
       <div class="card">
         <div class="lbl" id="lblOrd">ออเดอร์ / Win Rate จริง</div>
@@ -155,6 +162,8 @@
 
 <script>
 let curDays = 1;
+let customFrom = '';
+let customTo = '';
 const BASE = window.location.pathname.startsWith('/chatbot') ? '/chatbot' : '';
 function fmt(n){ return Number(n||0).toLocaleString('th-TH'); }
 function showTab(name, el){
@@ -203,7 +212,17 @@ async function uploadMyOrderExcel(){
 }
 function setDays(d){
   curDays = d;
+  customFrom = '';
+  customTo = '';
   document.querySelectorAll('.rbtn').forEach(b=>b.classList.toggle('active', Number(b.dataset.d)===d));
+  loadSummary();
+}
+function applyCustomRange(){
+  const f = document.getElementById('dateFrom').value;
+  const t = document.getElementById('dateTo').value;
+  if(!f || !t){ alert('กรุณาเลือกวันเริ่มต้นและวันสิ้นสุด'); return; }
+  customFrom = f; customTo = t;
+  document.querySelectorAll('.rbtn').forEach(b=>b.classList.remove('active'));
   loadSummary();
 }
 async function pauseBleeder(cid, name, btn){
@@ -260,10 +279,11 @@ async function saveRule(){
 }
 async function loadSummary(){
   try {
-    const r = await fetch(`${BASE}/api/mobile-summary?days=${curDays}`);
+    const qs = (customFrom && customTo) ? `date_from=${customFrom}&date_to=${customTo}` : `days=${curDays}`;
+    const r = await fetch(`${BASE}/api/mobile-summary?${qs}`);
     if(!r.ok) throw new Error(`HTTP ${r.status}`);
     const d = await r.json();
-    const label = curDays===1 ? 'วันนี้' : `${curDays} วันล่าสุด`;
+    const label = (customFrom && customTo) ? `${customFrom} ถึง ${customTo}` : (curDays===0 ? 'เมื่อวาน' : (curDays===1 ? 'วันนี้' : `${curDays} วันล่าสุด`));
     document.getElementById('aiDot').className = d.ai_active ? 'dot' : 'dot off';
     document.getElementById('aiText').textContent = d.ai_active ? 'AI กำลังตอบลูกค้า' : 'AI หยุดชั่วคราว';
     document.getElementById('headline').textContent = `${label} แอดพาลูกค้ามาจริง ${fmt(d.leads_count)} คน (ค่าแอด ฿${fmt(d.ad_spend)}) ปิดได้ ${fmt(d.orders_count)} ออเดอร์ ยอด ฿${fmt(d.orders_sales)}`;
