@@ -11,6 +11,8 @@ _PAIR = re.compile(r"2,?100|2,?400|2,?380|1,?999|1\s*แถม\s*1")
 _LONG = re.compile(r"ขา\s*ยาว|ยาวหนึ่ง|ยาว\s*1\b")
 _SHORT = re.compile(r"ขา\s*สั้น|สั้นหนึ่ง|สี่ส่วน|สั้น\s*1\b")
 _PRICE = re.compile(r"(?<![\d/:.])(\d{1,2},\d{3}|\d{3,4})\s*(?:฿|บาท|บ\b)")
+_THAI_BAD_PRICE = re.compile(r"(?:เก้าสิบเก้า|ห้าสิบ|ร้อย|สองร้อย|สามร้อย|สี่ร้อย|ห้าร้อย|หกร้อย|เจ็ดร้อย|แปดร้อย)\s*บาท")
+_FAKE_PHOTO = re.compile(r"ส่งรูป(?:งานจริง|สินค้า|เพิ่มเติม|ให้ดู|ทรง|สี).{0,20}(?:ให้ดู|เลย|นะคะ|ค่ะ)|สนใจดูรูป.{0,20}เพิ่มเติม")
 
 
 def _dt(s: Any) -> Optional[datetime]:
@@ -49,6 +51,12 @@ def guard_bubbles(messages: List[Dict[str, Any]], bubbles: List[str]) -> Tuple[L
         bad = [p for p in (int(n.replace(",", "")) for n in _PRICE.findall(b)) if 500 <= p <= 6000 and p not in STD_PRICES and p not in seen]
         if bad:
             reasons.append(f"drop:phantom_price_{bad[0]}")
+            continue
+        if _THAI_BAD_PRICE.search(b):
+            reasons.append("drop:thai_word_bad_price")
+            continue
+        if _FAKE_PHOTO.search(b):
+            reasons.append("drop:fake_photo_promise")
             continue
         if re.sub(r"\s+", "", b) in prev_bot:
             reasons.append("drop:repeat")
