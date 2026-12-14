@@ -1,13 +1,13 @@
 {
   "manifest_version": 3,
   "name": "Jeans Around — MyOrder Auto-Audit Sync",
-  "version": "2.1.0",
-  "description": "Real-time 10-min background 3-page sync (Pending + Completed + Cancelled/Returned) to Jeans Around Audit Factory.",
-  "permissions": ["alarms", "storage", "tabs"],
+  "version": "2.4.0",
+  "description": "Fast direct real-time MyOrder sync with all 16 parcel statuses (incl. ตีกลับ/มีปัญหา/จ่ายเงิน COD/รับพัสดุ).",
+  "permissions": ["alarms", "storage"],
   "host_permissions": [
     "https://*.myorder.ai/*",
     "https://myorder.ai/*",
-    "https://jeans-finance-os-gma9.onrender.com/*"
+    "https://jeans-finance-os.onrender.com/*"
   ],
   "background": {
     "service_worker": "background.js"
