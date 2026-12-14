@@ -4,6 +4,11 @@ from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
 ADMIN_YIELD_SEC = 0  # Disabled 120s stall: boss order to reply faster than human admin on every new customer message
+MULTI_COLOR_RE = re.compile(r"XRP70|สี่ส่วน|สีฟ้า.*สีดำ|สีดำ.*สีฟ้า|2\s*สี|สองสี", re.I)
+ANOTHER_COLOR_RE = re.compile(r"(รับเพิ่ม|เอาเพิ่ม|จัดเพิ่ม)?อีกสี")
+FAKE_SIZE_RE = re.compile(r"\b[5-9]XL\b", re.I)
+FAKE_PHOTO_PROMISE_RE = re.compile(r"(ส่งรูป|ส่งแบบ|ส่งภาพ).{0,20}(ให้ชม|ให้ดู|ในแชท|ให้ใหม่)")
+FAKE_OOS_RE = re.compile(r"(ของหมดเกลี้ยง|หมดเกลี้ยง|หมดสต็อก)")
 STD_PRICES = {990, 999, 1090, 1100, 1190, 1290, 1390, 1590, 1999, 2100, 2200, 2300, 2380, 2400}
 _SYS_ADMIN = re.compile(r"ทำเครื่องหมายคำสั่งซื้อ|คุณร้องขอไป|You marked the order|marked the order")
 _DISCLOSE = re.compile(r"ขออภัย.{0,20}(AI|ai|อัตโนมัติ)|ข้อความอัตโนมัติ|AI ช่วยตอบ|ai ตอบ|ตอบโดย\s*AI", re.I)
@@ -40,11 +45,24 @@ def guard_bubbles(messages: List[Dict[str, Any]], bubbles: List[str]) -> Tuple[L
     seen = {int(n.replace(",", "")) for n in _PRICE.findall(chat_all)}
     prev_bot = {re.sub(r"\s+", "", m.get("text") or "") for m in (messages or [])[-14:] if m.get("sender_role") == "bot"}
     mixed = bool(_LONG.search(recent) and _SHORT.search(recent))
+    has_multi_color = bool(MULTI_COLOR_RE.search(chat_all))
     out: List[str] = []
     for b in bubbles or []:
         if _DISCLOSE.search(b):
             reasons.append("drop:ai_disclosure")
             continue
+        if FAKE_SIZE_RE.search(b):
+            reasons.append("drop:fake_size_5xl_plus")
+            continue
+        if FAKE_PHOTO_PROMISE_RE.search(b):
+            reasons.append("drop:fake_photo_promise")
+            continue
+        if FAKE_OOS_RE.search(b) and "หมด" not in chat_all and "เหลือเพียง" not in chat_all:
+            reasons.append("drop:fake_out_of_stock")
+            continue
+        if not has_multi_color and ANOTHER_COLOR_RE.search(b):
+            b = ANOTHER_COLOR_RE.sub(lambda m: (m.group(1) or "") + "อีกรุ่น", b)
+            reasons.append("fix:single_color_to_model")
         if mixed and _PAIR.search(b):
             reasons.append("drop:mixed_basket_pair_price")
             continue

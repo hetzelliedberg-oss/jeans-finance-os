@@ -409,11 +409,11 @@ async def process_customer_turn(psid: str, trigger_type: str = "INSTANT_REPLY") 
             ad_post_text = f"{vip_note}\n{ad_post_text}".strip()
 
         if trigger_type == "INSTANT_REPLY":
-            # 1-second instant reply! Only 5s dedup if customer fires 6 photos in 3 seconds (Bom Simaporn fix)
+            # 1-second instant reply on new chats! 12s dedup prevents 3x-6x spam bursts (Sribuhom / Bom Simaporn fix)
             _lbt = parse_iso_dt(conv.get("last_bot_msg_at"))
-            if _lbt and (datetime.now(timezone.utc) - _lbt).total_seconds() < 5:
-                log_grill(psid, conv.get("customer_name", "ลูกค้า"), trigger_type, "BLOCK", "Bot replied <5s ago (photo-burst dedup)", [])
-                return {"decision": "BLOCK", "reason": "photo_burst_cooldown_5s"}
+            if _lbt and (datetime.now(timezone.utc) - _lbt).total_seconds() < 12:
+                log_grill(psid, conv.get("customer_name", "ลูกค้า"), trigger_type, "BLOCK", "Bot replied <12s ago (burst anti-spam)", [])
+                return {"decision": "BLOCK", "reason": "burst_cooldown_12s"}
             if ADMIN_YIELD_SEC > 0:
                 _since = seconds_since_human_admin(messages)
                 if _since is not None and _since < ADMIN_YIELD_SEC:
