@@ -10,6 +10,8 @@ FAKE_PHOTO_PROMISE_RE = re.compile(r"(ส่งรูป|ส่งแบบ|ส�
 FAKE_OOS_RE = re.compile(r"(ของหมดเกลี้ยง|หมดเกลี้ยง|หมดสต็อก)")
 FAKE_SKIRT_LEN_RE = re.compile(r"(ความยาว|ยาว).{0,15}(1[6-9]|2[0-4])\s*(ถึง|-|–)?\s*(2[0-5])?\s*นิ้ว")
 FAKE_LIVE_RE = re.compile(r"โปรไลฟ์สด")
+FAKE_HEM_FEE_RE = re.compile(r"(ค่าช่างตัดขา|ค่าตัดขา|ตัดขา.{0,12}\d+\s*บาท)")
+FAKE_BACK_LACE_RE = re.compile(r"(ทั้งด้านหน้า.{0,10}ด้านหลัง|ด้านหลัง.{0,10}(ฉลุ|ปัก)|ฉลุรอบตัว|ปักรอบตัว)")
 STD_PRICES = {990, 999, 1090, 1100, 1190, 1290, 1390, 1590, 1999, 2100, 2200, 2300, 2380, 2400}
 _SYS_ADMIN = re.compile(r"ทำเครื่องหมายคำสั่งซื้อ|คุณร้องขอไป|You marked the order|marked the order")
 _DISCLOSE = re.compile(r"ขออภัย.{0,20}(AI|ai|อัตโนมัติ)|ข้อความอัตโนมัติ|AI ช่วยตอบ|ai ตอบ|ตอบโดย\s*AI", re.I)
@@ -67,6 +69,15 @@ def guard_bubbles(messages: List[Dict[str, Any]], bubbles: List[str]) -> Tuple[L
             continue
         if FAKE_LIVE_RE.search(b) and "ไลฟ์" not in chat_all:
             reasons.append("drop:fake_live_promo")
+            continue
+        if FAKE_HEM_FEE_RE.search(b):
+            reasons.append("drop:fake_hem_fee")
+            continue
+        if FAKE_BACK_LACE_RE.search(b):
+            reasons.append("drop:fake_back_lace")
+            continue
+        if "บรรทัดทอง" in b and "บรรทัดทอง" not in chat_all:
+            reasons.append("drop:unasked_banthatthong")
             continue
         if FAKE_OOS_RE.search(b) and "หมด" not in chat_all and "เหลือเพียง" not in chat_all:
             reasons.append("drop:fake_out_of_stock")
