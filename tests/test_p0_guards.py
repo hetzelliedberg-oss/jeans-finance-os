@@ -67,7 +67,7 @@ assert "guard_bubbles(" in _app_src and "seconds_since_human_admin(" in _app_src
 # 14. Reply guard: mixed basket (long+short leg) must NEVER get pair price 2,100/2,400; no AI disclosure; no phantom price
 from reply_guard import guard_bubbles, seconds_since_human_admin
 _ctx = [{"sender_role": "customer", "text": "ขอขายาวหนึ่งตัวขาสั้นหนึ่งตัว"}]
-_o, _r = guard_bubbles(_ctx, ["โปรสี่ส่วน 2 ตัว 2,100 คุ้มมากค่ะ", "รับเป็นโอนหรือปลายทางดีคะ", "ขออภัยค่ะ AI ตอบ", "ราคา 1,777 บาทค่ะ", "มีรุ่นขยายได้ถึง 6XL เลยน้า", "ส่งรูปชุดสวยๆ ในแชทนี้ให้ชมเลยนะคะพี่", "สีดำ 2XL ของหมดเกลี้ยงเลยค่ะพี่"])
+_o, _r = guard_bubbles(_ctx, ["โปรสี่ส่วน 2 ตัว 2,100 คุ้มมากค่ะ", "รับเป็นโอนหรือปลายทางดีคะ", "ขออภัยค่ะ AI ตอบ", "ราคา 1,777 บาทค่ะ", "ส่งรูปชุดสวยๆ ในแชทนี้ให้ชมเลยนะคะพี่", "สีดำ 2XL ของหมดเกลี้ยงเลยค่ะพี่", "โปรไลฟ์สดวันนี้ 1 แถม 1 ราคา 1,999.-"])
 assert _o == ["รับเป็นโอนหรือปลายทางดีคะ"], f"T14 FAIL {_o}"
 _o2, _ = guard_bubbles([{"sender_role": "customer", "text": "สนใจ"}], ["โปรสี่ส่วน 2 ตัว 2,100 คุ้มมากค่ะ"])
 assert _o2 == ["โปรสี่ส่วน 2 ตัว 2,100 คุ้มมากค่ะ"], "T14 same-model pair price must stay"

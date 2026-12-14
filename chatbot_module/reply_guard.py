@@ -6,9 +6,10 @@ from typing import Any, Dict, List, Optional, Tuple
 ADMIN_YIELD_SEC = 0  # Disabled 120s stall: boss order to reply faster than human admin on every new customer message
 MULTI_COLOR_RE = re.compile(r"XRP70|สี่ส่วน|สีฟ้า.*สีดำ|สีดำ.*สีฟ้า|2\s*สี|สองสี", re.I)
 ANOTHER_COLOR_RE = re.compile(r"(รับเพิ่ม|เอาเพิ่ม|จัดเพิ่ม)?อีกสี")
-FAKE_SIZE_RE = re.compile(r"\b[5-9]XL\b", re.I)
 FAKE_PHOTO_PROMISE_RE = re.compile(r"(ส่งรูป|ส่งแบบ|ส่งภาพ).{0,20}(ให้ชม|ให้ดู|ในแชท|ให้ใหม่)")
 FAKE_OOS_RE = re.compile(r"(ของหมดเกลี้ยง|หมดเกลี้ยง|หมดสต็อก)")
+FAKE_SKIRT_LEN_RE = re.compile(r"(ความยาว|ยาว).{0,15}(1[6-9]|2[0-4])\s*(ถึง|-|–)?\s*(2[0-5])?\s*นิ้ว")
+FAKE_LIVE_RE = re.compile(r"โปรไลฟ์สด")
 STD_PRICES = {990, 999, 1090, 1100, 1190, 1290, 1390, 1590, 1999, 2100, 2200, 2300, 2380, 2400}
 _SYS_ADMIN = re.compile(r"ทำเครื่องหมายคำสั่งซื้อ|คุณร้องขอไป|You marked the order|marked the order")
 _DISCLOSE = re.compile(r"ขออภัย.{0,20}(AI|ai|อัตโนมัติ)|ข้อความอัตโนมัติ|AI ช่วยตอบ|ai ตอบ|ตอบโดย\s*AI", re.I)
@@ -51,11 +52,14 @@ def guard_bubbles(messages: List[Dict[str, Any]], bubbles: List[str]) -> Tuple[L
         if _DISCLOSE.search(b):
             reasons.append("drop:ai_disclosure")
             continue
-        if FAKE_SIZE_RE.search(b):
-            reasons.append("drop:fake_size_5xl_plus")
-            continue
         if FAKE_PHOTO_PROMISE_RE.search(b):
             reasons.append("drop:fake_photo_promise")
+            continue
+        if FAKE_SKIRT_LEN_RE.search(b) and ("กระโปรง" in chat_all or "กระโปรง" in b):
+            reasons.append("drop:fake_short_skirt_length")
+            continue
+        if FAKE_LIVE_RE.search(b) and "ไลฟ์" not in chat_all:
+            reasons.append("drop:fake_live_promo")
             continue
         if FAKE_OOS_RE.search(b) and "หมด" not in chat_all and "เหลือเพียง" not in chat_all:
             reasons.append("drop:fake_out_of_stock")
