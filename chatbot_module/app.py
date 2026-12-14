@@ -1426,6 +1426,7 @@ async def receive_webhook(request: Request):
 
 @app.get("/api/status")
 async def api_status():
+    from brain_3enter import get_gemini_api_keys
     settings = get_settings()
     convs = list_conversations(limit=500)
     ads = list_ad_knowledge()
@@ -1435,8 +1436,8 @@ async def api_status():
         "ad_account_id": meta_client.ad_account_id,
         "has_fb_token": bool(meta_client.get_page_token()),
         "has_gemini_key": bool(get_gemini_api_keys(settings)),
-        "auto_pilot_enabled": get_bool_setting("auto_pilot_enabled", False),
-        "dry_run_mode": get_bool_setting("dry_run_mode", True),
+        "auto_pilot_enabled": get_bool_setting("auto_pilot_enabled", True),
+        "dry_run_mode": get_bool_setting("dry_run_mode", False),
         "settings": settings,
         "stats": {
             "total_conversations": len(convs),
