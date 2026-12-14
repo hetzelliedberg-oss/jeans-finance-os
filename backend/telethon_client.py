@@ -624,11 +624,13 @@ class TelethonManager:
             print(f"[Telethon Backfill] Global error: {ex}", flush=True)
 
     async def _auto_sync_loop(self):
-        """Periodic auto-audit and reconciliation every 30 seconds + automatic 10-day backfill on startup."""
-        print("[Telethon] 🔄 Auto-Audit Heartbeat active (interval: 30s)", flush=True)
+        """Periodic auto-audit reconciliation (5m daytime / 15m after 20:00; live orders still arrive in 0.1s via event listener)."""
+        print("[Telethon] 🔄 Auto-Audit Heartbeat active (5m peak / 15m quiet)", flush=True)
         did_startup_backfill = False
         while True:
-            await asyncio.sleep(15 if not did_startup_backfill else 30)
+            _bkk_hr = (datetime.utcnow() + timedelta(hours=7)).hour
+            _interval = 300 if 7 <= _bkk_hr < 20 else 900
+            await asyncio.sleep(15 if not did_startup_backfill else _interval)
             try:
                 if self.client and await self.client.is_user_authorized():
                     if not did_startup_backfill:

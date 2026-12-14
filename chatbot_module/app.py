@@ -1030,7 +1030,12 @@ async def poller_loop() -> None:
                         ))
 
             _bkk_hr = datetime.now(BKK_TZ).hour
-            await asyncio.sleep(2.5 if 6 <= _bkk_hr <= 23 else 15.0)
+            if 7 <= _bkk_hr < 20:
+                await asyncio.sleep(2.0)
+            elif 20 <= _bkk_hr <= 23:
+                await asyncio.sleep(8.0)
+            else:
+                await asyncio.sleep(25.0)
         except Exception as e:
             print(f"[PollerLoop] Error: {e}")
             await asyncio.sleep(30)
