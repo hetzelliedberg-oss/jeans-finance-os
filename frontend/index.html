@@ -1246,16 +1246,28 @@ xrp55 2 ตัว
       loadSettings();
       checkTelegramStatus();
 
-      // Real-time Live Polling Loop (every 3 seconds like local PC)
-      setInterval(() => {
-        if (!document.hidden) {
-          loadCurrentReport(true);
-          if (currentTab === 'orders') {
-            const q = document.getElementById("orderSearchInput") ? document.getElementById("orderSearchInput").value.trim() : "";
-            if (!q) loadOrdersTab();
+      // Smart Real-time Change Detector: polls 35-byte /api/ping-version every 2s (only reloads full P&L when data actually changes!)
+      let _lastDataVersion = "";
+      async function checkLiveUpdates(forceReload = false) {
+        if (document.hidden && !forceReload) return;
+        try {
+          const r = await fetch("/api/ping-version");
+          if (!r.ok) return;
+          const j = await r.json();
+          if (forceReload || (_lastDataVersion && j.v !== _lastDataVersion)) {
+            _lastDataVersion = j.v;
+            loadCurrentReport(true);
+            if (currentTab === 'orders') {
+              const q = document.getElementById("orderSearchInput") ? document.getElementById("orderSearchInput").value.trim() : "";
+              if (!q) loadOrdersTab();
+            }
+          } else if (!_lastDataVersion) {
+            _lastDataVersion = j.v;
           }
-        }
-      }, 3000);
+        } catch (e) {}
+      }
+      setInterval(() => checkLiveUpdates(false), 2000);
+      document.addEventListener("visibilitychange", () => { if (!document.hidden) checkLiveUpdates(false); });
     });
 
     function initTodayDates() {

@@ -235,6 +235,27 @@ def health_check():
     return {"status": "ok", "timestamp": datetime.now().isoformat()}
 
 
+@app.get("/api/ping-version")
+def ping_version():
+    """Ultra-tiny (~35 bytes) change-detection token so UI updates in <2s with ~98% less bandwidth."""
+    conn = get_db_connection()
+    try:
+        o = conn.execute("SELECT COUNT(*), COALESCE(MAX(id),0), COALESCE(SUM(total_sales),0) FROM orders").fetchone()
+        a = conn.execute("SELECT COUNT(*), COALESCE(ROUND(SUM(spend),2),0) FROM fb_ads_daily").fetchone()
+        return {"v": f"{o[0]}:{o[1]}:{int(o[2])}:{a[0]}:{a[1]}"}
+    finally:
+        conn.close()
+
+
+@app.on_event("shutdown")
+def _backup_on_shutdown():
+    """Silently save latest DB to Telegram Cloud right before Render recycles/restarts container."""
+    try:
+        backup_db_to_telegram(force=False)
+    except Exception:
+        pass
+
+
 @app.get("/api/audit")
 def get_audit_report(
     start_date: Optional[str] = "2026-08-01",
