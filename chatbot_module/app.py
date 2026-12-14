@@ -717,10 +717,10 @@ async def poller_loop() -> None:
         try:
             auto_pilot = get_bool_setting("auto_pilot_enabled", False)
             _poll_cycle += 1
-            if _poll_cycle == 1 or (_poll_cycle % 15 == 0):
-                convs = await asyncio.to_thread(meta_client.fetch_conversations, 25, 15)
+            if _poll_cycle == 1 or (_poll_cycle % 60 == 0):
+                convs = await asyncio.to_thread(meta_client.fetch_conversations, 20, 10)
             else:
-                convs = await asyncio.to_thread(meta_client.fetch_conversations, 6, 8)
+                convs = await asyncio.to_thread(meta_client.fetch_conversations, 5, 4)
             ad_rows = list_ad_knowledge()
             for c in convs:
                 participants = (c.get("participants") or {}).get("data", [])
@@ -1029,7 +1029,8 @@ async def poller_loop() -> None:
                             0,
                         ))
 
-            await asyncio.sleep(0.5)
+            _bkk_hr = datetime.now(BKK_TZ).hour
+            await asyncio.sleep(2.5 if 6 <= _bkk_hr <= 23 else 15.0)
         except Exception as e:
             print(f"[PollerLoop] Error: {e}")
             await asyncio.sleep(30)

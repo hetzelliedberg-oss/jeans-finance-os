@@ -266,8 +266,8 @@ def restore_db_from_telegram_if_newer() -> dict:
                     pass
 
 
-def run_telegram_backup_loop(interval_sec: int = 1800):
-    """Background daemon: silently snapshot DB to Telegram Cloud every 30 min when changed."""
+def run_telegram_backup_loop(interval_sec: int = 10800):
+    """Background daemon: silently snapshot DB to Telegram Cloud every 3 hours when changed (bandwidth-safe for Render Free 5GB)."""
     time.sleep(120)
     while True:
         try:
