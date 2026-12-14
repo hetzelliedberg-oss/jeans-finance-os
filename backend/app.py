@@ -241,7 +241,7 @@ def ping_version():
     conn = get_db_connection()
     try:
         o = conn.execute("SELECT COUNT(*), COALESCE(MAX(id),0), COALESCE(SUM(total_sales),0) FROM orders").fetchone()
-        a = conn.execute("SELECT COUNT(*), COALESCE(ROUND(SUM(spend),2),0) FROM fb_ads_daily").fetchone()
+        a = conn.execute("SELECT COUNT(*), COALESCE(ROUND(SUM(total_spend),2),0) FROM daily_fb_ads").fetchone()
         return {"v": f"{o[0]}:{o[1]}:{int(o[2])}:{a[0]}:{a[1]}"}
     finally:
         conn.close()
