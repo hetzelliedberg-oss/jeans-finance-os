@@ -41,8 +41,7 @@ from backend.telegram_cloud_backup import (
 )
 
 # Restore latest DB snapshot from Telegram Cloud BEFORE init_db / Telethon starts (zero-expiry persistence!)
-if "jeans-finance-os.onrender.com" not in os.environ.get("RENDER_EXTERNAL_URL", ""):
-    restore_db_from_telegram_if_newer()
+restore_db_from_telegram_if_newer()
 
 # Initialize database & schema
 init_db()
@@ -59,9 +58,8 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# Guard: NEVER run background workers on the deprecated legacy Render service (jeans-finance-os.onrender.com)
-# Only gma9 (jeans-finance-os-gma9.onrender.com) is the active production master.
-_IS_LEGACY_RENDER = "jeans-finance-os.onrender.com" in os.environ.get("RENDER_EXTERNAL_URL", "")
+# Active production master: jeans-finance-os.onrender.com restored after gma9 suspended (Dec 15, 2026)
+_IS_LEGACY_RENDER = False
 if _IS_LEGACY_RENDER:
     print("[LEGACY RENDER GUARD] Legacy service detected — all workers DISABLED to prevent collision with gma9.", flush=True)
 else:
