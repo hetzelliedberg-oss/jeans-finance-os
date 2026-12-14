@@ -1428,7 +1428,10 @@ def generate_3enter_reply(
             from google import genai
             from google.genai import types
 
+            from grill_engine import parse_iso_dt as _pdt_hist
+            _latest_ts = next((_pdt_hist(m.get("created_at")) for m in reversed(messages or []) if _pdt_hist(m.get("created_at"))), None)
             chat_lines = []
+            _inserted_cur_sep = False
             for m in messages[-16:]:
                 role = "ลูกค้า" if m.get("sender_role") == "customer" else "แอดมิน/บอท"
                 txt = (m.get("text") or "").strip()
@@ -1438,7 +1441,15 @@ def generate_3enter_reply(
                     txt = "(ลูกค้ากดไลก์/ส่งสติกเกอร์สนใจสินค้า)"
                 elif not txt:
                     continue
-                chat_lines.append(f"- {role}: {txt}")
+                _m_dt = _pdt_hist(m.get("created_at"))
+                _is_old_session = bool(_latest_ts and _m_dt and (_latest_ts - _m_dt).total_seconds() > 12 * 3600)
+                if _is_old_session:
+                    chat_lines.append(f"- [ประวัติเก่า-ห้ามใช้โปร/ราคาเก่า] {role}: {txt}")
+                else:
+                    if chat_lines and not _inserted_cur_sep:
+                        chat_lines.append("--- [เริ่มแชทปัจจุบันวันนี้ — ยึดราคา/โปรตาม Ads ล่าสุดเท่านั้น ห้ามใช้โปรเก่าข้างบน!] ---")
+                        _inserted_cur_sep = True
+                    chat_lines.append(f"- {role}: {txt}")
             chat_history_str = "\n".join(chat_lines) if chat_lines else "(ลูกค้าเพิ่งทักเข้ามา)"
             latest_cust_line = "(ลูกค้ากดไลก์/ส่งสติกเกอร์สนใจสินค้า)" if last_c_raw.strip() == "[sticker]" else (last_c_raw.strip() or "(ลูกค้าส่งรูปภาพ/สติกเกอร์)")
 
@@ -1477,22 +1488,41 @@ def generate_3enter_reply(
                 else "- กฎ Master Closer V4 (ห้ามตอบแบบถามคำตอบคำ / ห้ามตอบไปวันๆ เด็ดขาด! ต้องฉลาดและปิดการขายเก่งกว่าคนจริงทุกแชท!): (1) **ห้ามจบแค่ตอบคำถามหรือแปะตารางไซส์เฉยๆ** (ห้ามพูดแค่ 'ตารางไซส์ตามนี้ค่ะ' หรือ 'มีสีเดียวตามแบบค่ะ' แล้วจบ!) ทุกแชทต้องวางกลยุทธ์ 3 Enter ครบสูตร: **Enter 1** = ตอบคำถามตรงจุด + ขยี้จุดขายทางอารมณ์ (ผ้ายืดนิ่ม เก็บพุง พรางสะโพก ใส่แล้วดูผอมเพรียวเด็กลง) | **Enter 2** = ปลดล็อกความกลัว + เร่งตัดสินใจ/อัพเซลตรงโปร (ส่งฟรี EMS 1-2 วันถึง แกะเช็กได้ ใส่ไม่พอดีเปลี่ยนไซซ์ได้ / ไซซ์พี่ใกล้หมดแล้วรอบส่งวันนี้ตัดรอบบ่าย / อัพเซลคู่ 2 ตัวหรือเซ็ตเฉพาะให้ตรงราคาในแชท 24 ชม.) | **Enter 3** = ประโยคปิดการขายแบบ Assumptive + A/B Choice (ห้ามถาม Yes/No 'รับไหม/สนใจไหม' เด็ดขาด!): ถ้ารู้เอว/ไซซ์แล้ว -> ล็อกไซซ์แล้วปิดโอน/ปลายทาง+ขอชื่อที่อยู่ทันที ('จัดไซซ์ X ส่งฟรีรอบวันนี้เลยนะคะ รับเป็นโอนหรือปลายทางดีคะ พิมพ์ชื่อที่อยู่ไว้ได้เลย'); ถ้าลูกค้าทักว่า 'สนใจ/อยากได้/มีปลายทางไหม/โอนได้ไหม' -> ตอบรับทันทีว่ามีส่งฟรี+ปลายทางได้ แล้วถามเอวเพื่อล็อกไซซ์ส่งรอบวันนี้ทันที! | (2) **อัพเซลเฉพาะให้ตรงราคาในแชท 24 ชม. 100%** (1,290 -> 2 ตัว 2,400 / เซ็ตเสื้อ 1,590 | 1,090 -> 2 ตัว 2,100 | 1,999 -> 1 แถม 1 1,999 | รุ่น 990/1,100 หรือไม่เห็นราคา -> ห้ามพ่นตัวเลขโปร! ให้อัพเซลแบบไม่ระบุตัวเลข) | (3) เคสได้รับของแล้ว/เปลี่ยนไซซ์/ตามพัสดุ -> ห้ามอัพเซล ห้ามขายเด็ดขาด!"
             )
 
-            # STRICT CURRENT-SESSION PRICE & POST LOCK (scan ONLY active 24h session + ad_context so yesterday's promo or last week's order NEVER overrides today's post!)
+            # STRICT AD-FIRST & CURRENT-SESSION PRICE LOCK:
+            # 1) If the current Ad/Post (ad_context) has an explicit promo/price -> LOCK 100% to today's Ad (NEVER let old chat promos override!).
+            # 2) Otherwise scan ONLY current active session (<= 12h) so expired promos from previous days/weeks NEVER leak into today's quote!
+            def _detect_promo_flags(blob: str) -> Dict[str, bool]:
+                has_1950_ex = bool(re.search(r"1,?950", blob))
+                has_1999 = (not has_1950_ex) and bool(re.search(r"(?:1,?999|คละทุกรุ่น|โปรเซนทรัล\s*1\s*แถม\s*1|1\s*แถม\s*1)", blob, re.I))
+                has_2300 = (not has_1999) and bool(re.search(r"(?:2,?300|ได้ฟรี\s*1|รวม\s*3\s*ชิ้น)", blob))
+                has_1950 = has_1950_ex and (not has_1999) and (not has_2300)
+                has_1090 = bool(re.search(r"(?:\b1,?090\b|\b2,?100\b|สี่ส่วน|ยาว\s*26|XRP70)", blob, re.I))
+                has_990 = bool(re.search(r"\b(?:990|999)\b", blob))
+                has_1100 = bool(re.search(r"\b(?:1,?100|1,?111|1,?140)\b", blob))
+                has_1290 = bool(re.search(r"\b1,?290\b", blob)) and not (has_1999 or has_2300 or has_1950 or has_1090 or has_990 or has_1100)
+                return {
+                    "1999": has_1999, "2300": has_2300, "1950": has_1950,
+                    "1090": has_1090, "990": has_990, "1100": has_1100, "1290": has_1290,
+                }
+
+            ad_flags = _detect_promo_flags(ad_context)
+            session_12h_msgs = _recent_session_messages(messages or [], hours=12)
+            session_12h_txt = " ".join((m.get("text") or "") for m in session_12h_msgs)
             session_24h_msgs = _recent_session_messages(messages or [], hours=24)
             session_24h_txt = " ".join((m.get("text") or "") for m in session_24h_msgs)
-            price_scan_blob = f"{ad_context} {session_24h_txt}"
-            chat_has_1950_explicit = bool(re.search(r"1,?950", price_scan_blob))
-            chat_has_1999 = (not chat_has_1950_explicit) and bool(re.search(r"(?:1,?999|โปรไลฟ์|ในไลฟ์|จากไลฟ์|ดูไลฟ์|คละทุกรุ่น|โปรเซนทรัล\s*1\s*แถม\s*1|1\s*แถม\s*1)", price_scan_blob, re.I))
-            chat_has_2300 = (not chat_has_1999) and bool(re.search(r"(?:2,?300|ได้ฟรี\s*1|รวม\s*3\s*ชิ้น)", price_scan_blob))
-            chat_has_1950 = chat_has_1950_explicit and (not chat_has_1999) and (not chat_has_2300)
-            chat_has_1090 = bool(re.search(r"(?:\b1,?090\b|\b2,?100\b|สี่ส่วน|ยาว\s*26|XRP70)", price_scan_blob, re.I))
-            chat_has_990 = bool(re.search(r"\b(?:990|999)\b", price_scan_blob))
-            chat_has_1100 = bool(re.search(r"\b(?:1,?100|1,?111|1,?140)\b", price_scan_blob))
-            chat_has_1290 = bool(re.search(r"\b1,?290\b", price_scan_blob)) and not (chat_has_1999 or chat_has_2300 or chat_has_1950 or chat_has_1090 or chat_has_990 or chat_has_1100)
+            price_scan_blob = ad_context if any(ad_flags.values()) else f"{ad_context} {session_12h_txt}"
+            _pf = ad_flags if any(ad_flags.values()) else _detect_promo_flags(session_12h_txt)
+            chat_has_1999 = _pf["1999"]
+            chat_has_2300 = _pf["2300"]
+            chat_has_1950 = _pf["1950"]
+            chat_has_1090 = _pf["1090"]
+            chat_has_990 = _pf["990"]
+            chat_has_1100 = _pf["1100"]
+            chat_has_1290 = _pf["1290"]
             if chat_has_1999:
-                price_lock_rule = "- ล็อกโปรไลฟ์สดวันนี้ 100%: โปร 1 แถม 1 คละทุกรุ่น ราคา 1,999.- เท่านั้น! (แคปรูปในไลฟ์ส่งให้แอดมินได้เลย) ห้ามพูด 2,300, 1,950, 2,400 หรือ 1,590 เด็ดขาด!"
+                price_lock_rule = "- ล็อกโปรตาม Ads/แชทปัจจุบัน 100%: โปร 1 แถม 1 ราคา 1,999.- เท่านั้น! ห้ามพูด 2,300, 1,950, 2,400 หรือ 1,590 และห้ามใช้โปรเก่าจากแชทเดิมเด็ดขาด!"
             elif chat_has_2300:
-                price_lock_rule = "- ล็อกโปรไลฟ์แชทนี้ 100%: ซื้อ 2 ตัว แถมฟรีเสื้อยืด 1 ตัว (รวม 3 ชิ้น) จ่ายเพียง 2,300 บาท เท่านั้น! ห้ามพูด 1,950 หรือ 2,400 เด็ดขาด!"
+                price_lock_rule = "- ล็อกโปรตาม Ads/แชทปัจจุบัน 100%: ซื้อ 2 ตัว แถมฟรีเสื้อยืด 1 ตัว (รวม 3 ชิ้น) จ่ายเพียง 2,300 บาท เท่านั้น! ห้ามพูด 1,950 หรือ 2,400 เด็ดขาด!"
             elif chat_has_1950:
                 price_lock_rule = "- ล็อกโพส/ราคาแชทนี้ 100%: โพสโปร 1 แถม 1 = 1,950 บาท (โอนส่งฟรี / ปลายทาง +50 = 2,000) ห้ามพูด 1,290, 2,400 หรือ 1,590 เด็ดขาด!"
             elif chat_has_1090:
@@ -1533,7 +1563,7 @@ def generate_3enter_reply(
                 vip_returning_rule,
                 "- กฎเหล็ก #1 ซอย 3 Enter สั้นสุดๆ แบบเซียนแชทตัวจริง (ห้ามสาวความยาวเด็ดขาด!): แต่ละ Enter ยาวแค่ 4–8 คำ (ไม่เกิน 28–32 ตัวอักษร) จบด้วยคำถามสั้นคมให้ลูกค้าอยากตอบกลับ ห้ามจบอ่อนๆ แบบ 'เดี๋ยวหนูเช็กให้ค่ะ' หรือ 'รอให้บริการเสมอค่ะ'",
                 "- กฎเหล็ก #2 ห้ามใช้ '?' ในภาษาไทย และห้ามใช้คำโป๊ะบอท (สะดวก/ทางร้าน/ลองสวม/สบายใจ/มีบริการ/เกรดพรีเมียม/ขอบพระคุณ/รอให้บริการ/เนื้อผ้ายีนส์ยืดนิ่มฟอกแล้ว)",
-                "- กฎเหล็ก #3 ยึดราคาจากแชทแอดมินก่อนเสมอ 100% + ห้ามสรุปออเดอร์/คิดยอดบิลมั่วเด็ดขาด: ถ้าแอดมินเคยพิมพ์ราคาไว้ในแชทแล้ว (เช่น 1,090 / 1,140 / 990) ให้ยึดราคานั้นเป๊ะ ห้ามเดาหรือกลับไปบอก 1,290 เด็ดขาด! และ**ห้ามสร้างข้อความ 'สรุปออเดอร์การสั่งซื้อ' หรือคำนวณยอดเงินรวมเองเด็ดขาด!** เมื่อลูกค้ายืนยันไซซ์ + ที่อยู่ + โอน/ปลายทางครบแล้ว ให้ตอบรับอบอุ่นสั้นๆ แค่ 'รับทราบรายการเลยค่ะพี่ เดี๋ยวแอดมินออกบิลสรุปยอดและจัดส่งรอบวันนี้ให้นะคะ ❤️' แล้วจบสวย!",
+                "- กฎเหล็ก #3 ลำดับความสำคัญราคา/โปรปัจจุบัน (ห้ามเอาโปรหมดอายุจากแชทเดิมมาขายลูกค้าเด็ดขาด!): (1) ยึดราคา/โปรตาม Ads/โพสต์ล่าสุดที่ลูกค้าทักมาวันนี้เป็นอันดับ 1 เสมอ 100%! (2) ถ้าไม่มีข้อมูลโพสต์ ค่อยยึดราคาที่แอดมินพิมพ์ใน 'รอบแชทปัจจุบัน (วันนี้)' เท่านั้น (3) ข้อความเก่าที่ติดป้าย [ประวัติเก่า] ใช้อ่านแค่ไซส์เดิม/ที่อยู่เดิม/วิธีจ่ายเดิม ห้ามหยิบโปรเก่าหรือราคาเก่าที่หมดเขตแล้วมาเสนอขายเด็ดขาด! และห้ามสร้างข้อความ 'สรุปออเดอร์การสั่งซื้อ' หรือคำนวณยอดเงินรวมเองเด็ดขาด — เมื่อลูกค้ายืนยันไซซ์ + ที่อยู่ + โอน/ปลายทางครบแล้ว ให้ตอบรับสั้นๆ แค่ 'รับทราบรายการเลยค่ะพี่ เดี๋ยวแอดมินออกบิลสรุปยอดและจัดส่งรอบวันนี้ให้นะคะ ❤️' แล้วจบสวย!",
                 "- กฎเหล็ก #4 ตอบตามภาษาที่ลูกค้าพิมพ์ล่าสุด 100% (ไทย/อังกฤษ/พม่า/ลาว)",
                 "- กฎเหล็ก #5 ห้ามเดาไซส์ M ถ้ายังไม่รู้เอว, ห้ามเดารหัสสินค้า, ห้ามโกหกว่ามีของถ้าถามไซส์หมด, เอว >= 43 แจ้งตรงๆ ว่าใหญ่สุด 4XL (เอว 40-42), และ**ถ้าลูกค้าบอกว่าเคยใส่ไซส์ไหนของร้านแล้วคับ/หลวม (เช่น 'เคยสั่ง M คับ ต้อง L แล้วมั้ง') ให้ขยับแค่ +1 ไซส์ตามที่ลูกค้าเคยใส่จริง (เช่น M -> L) ห้ามกระโดดข้ามไซส์ไปแย้งลูกค้าตามตารางแข็งๆ เด็ดขาด!**",
                 "- กฎเหล็ก #6 ห้ามส่งพิกัดร้าน/โซน showcase/โปรลด 10-20% ซ้ำถ้าเคยส่งไปแล้วในแชทนี้! และถ้าลูกค้านัดวันเวลาแวะหน้าร้านแล้ว (เช่น 'วันเสาร์', 'บ่าย 3') ให้ตอบรับอบอุ่นสั้นๆ แค่ 1-2 บรรทัด ห้ามทวนพิกัดหรือถามซ้ำ!",

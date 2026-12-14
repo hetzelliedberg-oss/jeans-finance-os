@@ -42,11 +42,18 @@ def seconds_since_human_admin(messages: List[Dict[str, Any]], now: Optional[date
 def guard_bubbles(messages: List[Dict[str, Any]], bubbles: List[str]) -> Tuple[List[str], List[str]]:
     reasons: List[str] = []
     recent = " ".join((m.get("text") or "") for m in (messages or [])[-12:])
-    chat_all = " ".join((m.get("text") or "") for m in (messages or []))
-    seen = {int(n.replace(",", "")) for n in _PRICE.findall(chat_all)}
+    _dts = [_dt(m.get("created_at")) for m in (messages or []) if _dt(m.get("created_at"))]
+    _latest_dt = max(_dts) if _dts else None
+    if _latest_dt:
+        _cur_msgs = [m for m in (messages or []) if not _dt(m.get("created_at")) or (_latest_dt - _dt(m.get("created_at"))).total_seconds() <= 12 * 3600]
+    else:
+        _cur_msgs = (messages or [])[-12:]
+    chat_cur = " ".join((m.get("text") or "") for m in _cur_msgs)
+    chat_all = chat_cur
+    seen = {int(n.replace(",", "")) for n in _PRICE.findall(chat_cur)}
     prev_bot = {re.sub(r"\s+", "", m.get("text") or "") for m in (messages or [])[-14:] if m.get("sender_role") == "bot"}
     mixed = bool(_LONG.search(recent) and _SHORT.search(recent))
-    has_multi_color = bool(MULTI_COLOR_RE.search(chat_all))
+    has_multi_color = bool(MULTI_COLOR_RE.search(chat_cur))
     out: List[str] = []
     for b in bubbles or []:
         if _DISCLOSE.search(b):
