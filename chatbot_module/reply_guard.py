@@ -3,10 +3,8 @@ import re
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
-ADMIN_YIELD_SEC = 0
-MULTI_COLOR_RE = re.compile(r"XRP70|สี่ส่วน|สีฟ้า.*สีดำ|สีดำ.*สีฟ้า|2\s*สี|สองสี", re.I)
-ANOTHER_COLOR_RE = re.compile(r"(รับเพิ่ม|เอาเพิ่ม|จัดเพิ่ม)?อีกสี")
-STD_PRICES = {990, 1090, 1100, 1190, 1290, 1390, 1590, 1999, 2100, 2200, 2300, 2380, 2400}
+ADMIN_YIELD_SEC = 120
+STD_PRICES = {990, 999, 1090, 1100, 1190, 1290, 1390, 1590, 1999, 2100, 2200, 2300, 2380, 2400}
 _SYS_ADMIN = re.compile(r"ทำเครื่องหมายคำสั่งซื้อ|คุณร้องขอไป|You marked the order|marked the order")
 _DISCLOSE = re.compile(r"ขออภัย.{0,20}(AI|ai|อัตโนมัติ)|ข้อความอัตโนมัติ|AI ช่วยตอบ|ai ตอบ|ตอบโดย\s*AI", re.I)
 _PAIR = re.compile(r"2,?100|2,?400|2,?380|1,?999|1\s*แถม\s*1")
@@ -40,15 +38,11 @@ def guard_bubbles(messages: List[Dict[str, Any]], bubbles: List[str]) -> Tuple[L
     seen = {int(n.replace(",", "")) for n in _PRICE.findall(chat_all)}
     prev_bot = {re.sub(r"\s+", "", m.get("text") or "") for m in (messages or [])[-14:] if m.get("sender_role") == "bot"}
     mixed = bool(_LONG.search(recent) and _SHORT.search(recent))
-    has_multi_color = bool(MULTI_COLOR_RE.search(chat_all))
     out: List[str] = []
     for b in bubbles or []:
         if _DISCLOSE.search(b):
             reasons.append("drop:ai_disclosure")
             continue
-        if not has_multi_color and ANOTHER_COLOR_RE.search(b):
-            b = ANOTHER_COLOR_RE.sub(lambda m: (m.group(1) or "") + "อีกรุ่น", b)
-            reasons.append("fix:single_color_to_model")
         if mixed and _PAIR.search(b):
             reasons.append("drop:mixed_basket_pair_price")
             continue

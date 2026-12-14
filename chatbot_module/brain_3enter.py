@@ -20,7 +20,7 @@ BRAND_KNOWLEDGE = """
   • XL: เอว 30–32 / สะโพก 40–42 นิ้ว
   • 2XL: เอว 32–34 / สะโพก 42–44 นิ้ว
   • 3XL: เอว 34–36 / สะโพก 44–46 นิ้ว
-  • 4XL: เอว 38–40 (ยืดเต็มที่ได้ ~41–42) / สะโพก 48–50 นิ้ว (ถ้าลูกค้าเอว >= 43 นิ้วให้แจ้งตรงๆ ว่ายังไม่มีไซส์รองรับ)
+  • 4XL: เอว 38–42 นิ้ว / สะโพก 48–50 นิ้ว (เอว 40, 41, 42 มีของพร้อมส่ง ใส่ 4XL ได้แน่นอน! ห้ามปฏิเสธเอว 42 เด็ดขาด! ปฏิเสธเฉพาะเอว >= 43 นิ้วขึ้นไปเท่านั้น)
 - ราคา & โปรโมชันจริงตามแต่ละโพส (ต้องยึดราคา/รุ่น/ความยาวตามโพสล่าสุดในแชทนั้น 100% ห้ามเอาโปรเมื่อวานหรือโปรโพสอื่นมาปนเด็ดขาด!):
   • โปรไลฟ์สดวันนี้ (ล่าสุด 28 พ.ย.!): โปรเซนทรัล 1 แถม 1 ราคา 1,999.- เท่านั้น! (แคปรูปในไลฟ์ส่งให้แอดมินได้เลย — ห้ามพูดโปรเก่า 2,300 หรือ 2,400 หรือ 1,590 ในแชทไลฟ์นี้เด็ดขาด!)
   • โพสยีนส์สี่ส่วนปักฉลุ (XRP70 สีฟ้า/สีดำ ยาว 26 นิ้ว): 1,090 บาท | โปร 2 ตัว 2,100 บาท
@@ -93,9 +93,9 @@ def _extract_body_facts(text: str, last_cust_only: str = "", asked_waist: bool =
         waist = int(str(waist)[::-1])
     elif waist is not None and not (20 <= waist <= 60):
         waist = None
-    if waist is None and asked_waist:
+    if waist is None:
         m_bare = re.match(r"^\s*(\d{2})\s*(?:นิ้ว)?\s*$", (last_cust_only or "").strip())
-        if m_bare and 20 <= int(m_bare.group(1)) <= 55:
+        if m_bare and 24 <= int(m_bare.group(1)) <= 52:
             waist = int(m_bare.group(1))
 
     hip_matches = re.findall(r"(?:สะโพก|สพ\.?)\D{0,10}(\d{2})(?!\d)", last_clean) or re.findall(r"(?:สะโพก|สพ\.?)\D{0,10}(\d{2})(?!\d)", t_clean)
@@ -1238,10 +1238,8 @@ def pick_image_for_reply(
 
 
 def _resolve_fast_model(settings: Dict[str, str]) -> str:
-    m = (settings.get("gemini_model") or os.getenv("GEMINI_MODEL", "gemini-3.7-flash")).strip()
-    if not m or m in ("gemini-3.8-flash", "gemini-3-flash-preview", "gemini-2.5-flash"):
-        return "gemini-3.7-flash"
-    return m
+    m = (settings.get("gemini_model") or os.getenv("GEMINI_MODEL", "gemini-2.5-flash")).strip()
+    return "gemini-2.5-flash" if (not m or m in ("gemini-3.8-flash", "gemini-3-flash-preview")) else m
 
 
 def get_gemini_api_keys(settings: Optional[Dict[str, Any]] = None) -> List[str]:
@@ -1318,7 +1316,7 @@ def analyze_customer_image_with_gemini(image_url: str) -> Optional[Dict[str, Any
             '"amount": 0} '
             "กฎเหล็ก: ห้ามเดารหัส SKU ถ้าไม่เหมือนจุดเด่นชัดเจน (<85% ให้ใส่ sku=\"\"), visible_price ใส่เฉพาะเลขราคาที่เห็นเขียนในภาพจริง!"
         )
-        for cand_model in dict.fromkeys([model_name, "gemini-3.7-flash", "gemini-3.6-flash", "gemini-2.5-flash"]):
+        for cand_model in dict.fromkeys([model_name, "gemini-2.5-flash"]):
             for api_key in api_keys:
                 try:
                     client = genai.Client(api_key=api_key, http_options={"api_version": "v1beta"})
@@ -1488,7 +1486,7 @@ def generate_3enter_reply(
             chat_has_2300 = (not chat_has_1999) and bool(re.search(r"(?:2,?300|ได้ฟรี\s*1|รวม\s*3\s*ชิ้น)", price_scan_blob))
             chat_has_1950 = chat_has_1950_explicit and (not chat_has_1999) and (not chat_has_2300)
             chat_has_1090 = bool(re.search(r"(?:\b1,?090\b|\b2,?100\b|สี่ส่วน|ยาว\s*26|XRP70)", price_scan_blob, re.I))
-            chat_has_990 = bool(re.search(r"\b990\b", price_scan_blob))
+            chat_has_990 = bool(re.search(r"\b(?:990|999)\b", price_scan_blob))
             chat_has_1100 = bool(re.search(r"\b(?:1,?100|1,?111|1,?140)\b", price_scan_blob))
             chat_has_1290 = bool(re.search(r"\b1,?290\b", price_scan_blob)) and not (chat_has_1999 or chat_has_2300 or chat_has_1950 or chat_has_1090 or chat_has_990 or chat_has_1100)
             if chat_has_1999:
