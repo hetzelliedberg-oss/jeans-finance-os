@@ -818,6 +818,7 @@ def grill_conversation(
                 "already_covered": covered,
             }
         # Never fire sales follow-up on shipping-delay / missing-item / complaint threads (e.g. Wassana Dec 10)
+        all_page_text = " ".join((m.get("text") or "") for m in messages[-12:] if m.get("sender_role") in ("admin", "bot"))
         delay_or_claim_cues = ("ยังไม่ได้รับ", "ยังไม่ได้ส่ง", "ล่าช้า", "ส่งผิด", "เคลม", "เปลี่ยนไซส์", "ของยังไม่ถึง", "ตามของ", "คืนเงิน")
         if any(k in all_cust_text or k in all_page_text for k in delay_or_claim_cues):
             return {
