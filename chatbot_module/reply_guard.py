@@ -79,6 +79,19 @@ def guard_bubbles(messages: List[Dict[str, Any]], bubbles: List[str]) -> Tuple[L
         if "บรรทัดทอง" in b and "บรรทัดทอง" not in chat_all:
             reasons.append("drop:unasked_banthatthong")
             continue
+        # Deterministic Cross-Price Lock: NEVER quote 1090/1390/2100 on a 1290-only thread (Supharak/Berry PM fix), or 1290/1590/2400 on a 1090-only thread!
+        recent_p = {int(n.replace(",", "")) for n in _PRICE.findall(recent)}
+        has_1290_only = (1290 in recent_p) and (1090 not in recent_p) and not bool(MULTI_COLOR_RE.search(recent))
+        has_1090_only = (1090 in recent_p) and (1290 not in recent_p)
+        if has_1290_only and re.search(r"1,?090|1,?390|2,?100", b):
+            reasons.append("drop:wrong_1090_promo_on_1290_post")
+            continue
+        if has_1090_only and re.search(r"1,?290|1,?590|2,?400", b):
+            reasons.append("drop:wrong_1290_promo_on_1090_post")
+            continue
+        if (999 in recent_p) and (990 not in recent_p) and re.search(r"(?<!\d)990(?!\d)", b):
+            b = re.sub(r"(?<!\d)990(?!\d)", "999", b)
+            reasons.append("fix:990_to_999")
         if FAKE_OOS_RE.search(b) and "หมด" not in chat_all and "เหลือเพียง" not in chat_all:
             reasons.append("drop:fake_out_of_stock")
             continue
