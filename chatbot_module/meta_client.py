@@ -52,6 +52,29 @@ class MetaClient:
             print(f"[MetaClient] Error resolving page token: {e}")
         return ut
 
+    def fetch_spam_psids(self, limit: int = 100) -> set:
+        """Fetch PSIDs moved to Meta Spam/Other folder so bot NEVER digs them back out."""
+        token = self.get_page_token()
+        if not token:
+            return set()
+        psids = set()
+        for folder in ("spam", "other"):
+            try:
+                r = requests.get(
+                    f"{GRAPH_BASE}/{self.page_id}/conversations",
+                    params={"folder": folder, "fields": "participants", "limit": limit, "access_token": token},
+                    timeout=15,
+                )
+                if r.ok:
+                    for c in (r.json().get("data") or []):
+                        for p in ((c.get("participants") or {}).get("data") or []):
+                            pid = str(p.get("id") or "")
+                            if pid and pid != self.page_id:
+                                psids.add(pid)
+            except Exception:
+                pass
+        return psids
+
     def fetch_conversations(self, limit: int = 35, msg_limit: int = 20, max_total: Optional[int] = None) -> List[Dict[str, Any]]:
         token = self.get_page_token()
         if not token:
@@ -61,6 +84,7 @@ class MetaClient:
         results: List[Dict[str, Any]] = []
         url: Optional[str] = f"{GRAPH_BASE}/{self.page_id}/conversations"
         params: Optional[Dict[str, Any]] = {
+            "folder": "inbox",
             "fields": (
                 f"id,updated_time,unread_count,participants,"
                 f"messages.limit({msg_limit}){{id,message,from,created_time,tags,attachments{{mime_type,name,image_data}}}}"

@@ -721,6 +721,14 @@ async def poller_loop() -> None:
                 convs = await asyncio.to_thread(meta_client.fetch_conversations, 20, 10)
             else:
                 convs = await asyncio.to_thread(meta_client.fetch_conversations, 5, 4)
+            # Periodically sync Meta Spam/Other folder -> permanently BLACKLIST so bot NEVER digs spam chats back into Inbox!
+            if poll_cycle == 1 or poll_cycle % 30 == 0:
+                try:
+                    spam_psids = await asyncio.to_thread(meta_client.fetch_spam_psids, 100)
+                    for spid in spam_psids:
+                        upsert_conversation({"psid": spid, "status": "BLACKLISTED", "blacklist_reason": "Admin moved to Spam folder", "next_followup_at": None})
+                except Exception:
+                    pass
             ad_rows = list_ad_knowledge()
             for c in convs:
                 participants = (c.get("participants") or {}).get("data", [])
