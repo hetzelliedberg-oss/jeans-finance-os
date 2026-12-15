@@ -514,6 +514,21 @@ def grill_conversation(
             "already_covered": covered,
         }
 
+    # 2a-quad. Oversized waist (>=45") or already rejected-by-size -> NEVER follow up! Close gracefully immediately!
+    all_cust_joined = " ".join((m.get("text") or "") for m in messages if m.get("sender_role") == "customer")
+    all_page_joined = " ".join((m.get("text") or "") for m in messages if m.get("sender_role") in ("admin", "bot"))
+    has_oversize_waist = bool(re.search(r"เอว\s*(?:4[5-9]|[5-7]\d)\b", all_cust_joined))
+    already_told_no_size = bool(re.search(r"(ใหญ่สุด.{0,15}4[024]|ใส่.{0,8}ไม่ได้|แนะนำให้ผ่านก่อน|ยังไม่มีไซส์|ไม่มีไซส์ใหญ่|เอว\s*4[4-9].{0,12}ยังไม่มี)", all_page_joined))
+    if is_followup and (has_oversize_waist or already_told_no_size):
+        return {
+            "decision": "BLOCK",
+            "end_conversation": True,
+            "reason": "Oversized waist (>=45) or already told no-size-fit -> Close gracefully (NEVER follow up)",
+            "branch": branch,
+            "intent": intent,
+            "already_covered": covered,
+        }
+
     # Explicit customer defer/closing ("เดี๋ยวสิ้นเดือนทักไปสั่ง", "ไว้ก่อน", "สั่งออนไลน์แล้วรอรับของ") ->
     # STOP immediately & close gracefully (NEVER push sales or fire follow-ups!)
     defer_or_ordered_pats = (
