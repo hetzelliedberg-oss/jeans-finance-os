@@ -718,11 +718,11 @@ async def poller_loop() -> None:
             auto_pilot = get_bool_setting("auto_pilot_enabled", False)
             _poll_cycle += 1
             if _poll_cycle == 1 or (_poll_cycle % 60 == 0):
-                convs = await asyncio.to_thread(meta_client.fetch_conversations, 20, 10)
+                convs = await asyncio.to_thread(meta_client.fetch_conversations, 60, 10)
             else:
                 convs = await asyncio.to_thread(meta_client.fetch_conversations, 5, 4)
             # Periodically sync Meta Spam/Other folder -> permanently BLACKLIST so bot NEVER digs spam chats back into Inbox!
-            if poll_cycle == 1 or poll_cycle % 30 == 0:
+            if _poll_cycle == 1 or _poll_cycle % 30 == 0:
                 try:
                     spam_psids = await asyncio.to_thread(meta_client.fetch_spam_psids, 100)
                     for spid in spam_psids:
