@@ -718,7 +718,7 @@ async def poller_loop() -> None:
             auto_pilot = get_bool_setting("auto_pilot_enabled", False)
             _poll_cycle += 1
             if _poll_cycle == 1 or (_poll_cycle % 60 == 0):
-                convs = await asyncio.to_thread(meta_client.fetch_conversations, 60, 10)
+                convs = await asyncio.to_thread(meta_client.fetch_conversations, 100, 10)
             else:
                 convs = await asyncio.to_thread(meta_client.fetch_conversations, 5, 4)
             # Periodically sync Meta Spam/Other folder -> permanently BLACKLIST so bot NEVER digs spam chats back into Inbox!
@@ -1132,7 +1132,7 @@ async def followup_loop() -> None:
                             if not lc_dt or (now_dt - lc_dt).total_seconds() > 1800:
                                 continue
                         await process_customer_turn(r["psid"], trigger_type="FOLLOWUP")
-                        await asyncio.sleep(2.5)
+                        await asyncio.sleep(1.2)
                 if get_bool_setting("sla_nag_enabled", True):
                     for sr in sla_rows:
                         cust_dt = parse_iso_dt(sr["last_customer_msg_at"])
@@ -2070,7 +2070,7 @@ async def api_mobile_train_rule(req: TrainRulePayload):
 @app.post("/api/mobile-followup/{psid}")
 async def api_mobile_followup(psid: str):
     """Owner 1-Click Follow-Up trigger for a specific unclosed lead."""
-    res = await _process_single_conversation(psid, trigger_type="FOLLOWUP", is_followup=True)
+    res = await process_customer_turn(psid, trigger_type="FOLLOWUP")
     return {"ok": True, "result": res}
 
 
