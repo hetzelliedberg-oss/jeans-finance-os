@@ -260,6 +260,15 @@ def init_db():
     for k, v in default_settings.items():
         cur.execute("INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)", (k, v))
 
+    # Auto-heal copy-pasted yesterday header dates (e.g. KKC typing 14/12 on 15/12)
+    cur.execute("""
+        UPDATE orders
+        SET order_date = substr(order_time, 1, 10)
+        WHERE order_time >= '2026-12-15 06:00:00'
+          AND substr(order_time, 12, 2) >= '06'
+          AND order_date != substr(order_time, 1, 10)
+    """)
+
     conn.commit()
     conn.close()
 
