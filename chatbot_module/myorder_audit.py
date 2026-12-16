@@ -234,9 +234,9 @@ def _load_telegram_orders(date_from: str, date_to: str) -> List[Dict[str, Any]]:
         fconn.row_factory = sqlite3.Row
         for r in fconn.execute(
             """
-            SELECT id, order_date, order_time, customer_name, phone, total_sales, payment_method, sender_name, raw_text
+            SELECT id, source_channel, order_date, order_time, customer_name, phone, total_sales, payment_method, sender_name, raw_text
             FROM orders
-            WHERE source_channel = 'online' AND order_date >= ? AND order_date <= ?
+            WHERE source_channel IN ('online', 'live') AND order_date >= ? AND order_date <= ?
             ORDER BY order_date DESC, order_time DESC, id DESC
             """,
             (date_from, date_to),
@@ -269,9 +269,12 @@ def _load_telegram_orders(date_from: str, date_to: str) -> List[Dict[str, Any]]:
             m_tm = re.search(r"(\d{2}:\d{2})", otime)
             if m_tm:
                 time_hhmm = m_tm.group(1)
+            ch = (r["source_channel"] or "online").strip().lower()
+            adm_label = f"[LIVE] {adm}" if ch == "live" else adm
             out.append(
                 {
                     "id": r["id"],
+                    "channel": ch,
                     "order_date": r["order_date"],
                     "order_time": time_hhmm,
                     "customer_name": display_name,
@@ -279,7 +282,7 @@ def _load_telegram_orders(date_from: str, date_to: str) -> List[Dict[str, Any]]:
                     "phone": ph,
                     "amount": int(round(float(r["total_sales"] or 0))),
                     "payment_method": _norm_payment(r["payment_method"] or ""),
-                    "admin": adm,
+                    "admin": adm_label,
                     "sku": sku_line,
                 }
             )
