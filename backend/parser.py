@@ -65,25 +65,28 @@ def extract_payment_and_amount(text: str) -> Dict[str, Any]:
     transfer_amount = 0.0
     cash_amount = 0.0
 
-    # 1. Check COD explicitly: 'ปลายทาง : 1290', 'ปลายทาง 1290', 'ปลายทาง :  1290'
-    m_cod = re.search(r'(?:ปลายทาง|เก็บปลายทาง|cod|เก็บเงินปลายทาง)\s*[:=]?\s*([0-9,]+(?:\.\d{1,2})?)', text, re.IGNORECASE)
-    if m_cod:
-        try:
-            val = float(m_cod.group(1).replace(",", ""))
-            if 50 <= val <= 100000:
-                cod_amount = val
-        except ValueError:
-            pass
+    # 1. Check COD line explicitly (handles 'ปลายทาง : 1290' and 'ปลายทาง : รอโอน 18***   999')
+    for line in text.splitlines():
+        if re.search(r'(?:ปลายทาง|เก็บปลายทาง|cod|เก็บเงินปลายทาง)', line, re.IGNORECASE):
+            nums = [float(x.replace(",", "")) for x in re.findall(r'([0-9,]+(?:\.\d{1,2})?)', line) if x.replace(",", "").replace(".", "").isdigit()]
+            valid = [v for v in nums if 100 <= v <= 50000 and v not in (2024, 2025, 2026)]
+            if valid:
+                val = valid[-1]
+                if "รอโอน" in line or "แจ้งโอน" in line:
+                    transfer_amount = val
+                else:
+                    cod_amount = val
+                break
 
-    # 2. Check Transfer explicitly: 'โอน : 1290', 'โอน 1290'
-    m_tr = re.search(r'(?:โอน|ยอดโอน)\s*[:=]?\s*([0-9,]+(?:\.\d{1,2})?)', text, re.IGNORECASE)
-    if m_tr:
-        try:
-            val = float(m_tr.group(1).replace(",", ""))
-            if 50 <= val <= 100000:
-                transfer_amount = val
-        except ValueError:
-            pass
+    # 2. Check Transfer line explicitly: 'โอน : 1290', 'โอน 1290'
+    if cod_amount == 0 and transfer_amount == 0:
+        for line in text.splitlines():
+            if re.search(r'(?:โอน|ยอดโอน)', line, re.IGNORECASE) and not re.search(r'(?:ปลายทาง|เก็บปลายทาง|cod)', line, re.IGNORECASE):
+                nums = [float(x.replace(",", "")) for x in re.findall(r'([0-9,]+(?:\.\d{1,2})?)', line) if x.replace(",", "").replace(".", "").isdigit()]
+                valid = [v for v in nums if 100 <= v <= 50000 and v not in (2024, 2025, 2026)]
+                if valid:
+                    transfer_amount = valid[-1]
+                    break
 
     # 3. Check Cash explicitly: 'เงินสด : 1200', 'สด 1200'
     m_cash = re.search(r'(?:เงินสด|สด|cash)\s*[:=]?\s*([0-9,]+(?:\.\d{1,2})?)', text, re.IGNORECASE)
@@ -117,13 +120,14 @@ def extract_payment_and_amount(text: str) -> Dict[str, Any]:
             "transfer_amount": 0.0
         }
 
-    # Fallback to general price
-    p_gen = re.findall(r"\b([1-9]\d{2,4})\b", text)
+    # Fallback to general price — ONLY scan before address line to NEVER misread 5-digit Thai postal codes (e.g. 10110)
+    pre_addr = re.split(r'ที่อยู่\s*[:=]', text, maxsplit=1)[0]
+    p_gen = re.findall(r"\b([1-9]\d{2,3})\b", pre_addr)
     amount = 0.0
     for p in reversed(p_gen):
         try:
             val = float(p)
-            if 190 <= val <= 20000 and val not in [2024, 2025, 2026]:
+            if 190 <= val <= 9999 and val not in [2024, 2025, 2026]:
                 amount = val
                 break
         except ValueError:

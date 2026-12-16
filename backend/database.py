@@ -269,6 +269,15 @@ def init_db():
           AND order_date != substr(order_time, 1, 10)
     """)
 
+    # Auto-heal Dec 16 Michelle Louise order (#12526) where 5-digit Bangkok zip 10110 was misparsed as ฿10,110
+    cur.execute("""
+        UPDATE orders
+        SET total_sales = 999.0, payment_method = 'โอน', cod_amount = 0.0, transfer_amount = 999.0
+        WHERE order_date = '2026-12-16'
+          AND total_sales = 10110.0
+          AND raw_text LIKE '%Michelle Louise%'
+    """)
+
     conn.commit()
     conn.close()
 
