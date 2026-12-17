@@ -386,6 +386,17 @@ def run_audit_factory(date_from: str, date_to: str) -> Dict[str, Any]:
     matched_by_name = 0
     tg_seen_dup: Dict[Tuple[str, str, int, str], Dict[str, Any]] = {}
 
+    # Pre-group same-day multi-order customers (phone + order_date) for strict 1-to-1 bill matching!
+    tg_by_phone_date: Dict[Tuple[str, str], List[Dict[str, Any]]] = {}
+    for p in tg_rows:
+        if p.get("phone"):
+            tg_by_phone_date.setdefault((p["phone"], p["order_date"]), []).append(p)
+    consumed_mo_keys: set = set()
+
+    # Process exact-amount matching bills first within each (phone, date) so Order #1 (999) consumes MO 999 before Order #2 (1100) checks remaining MO bills
+    def _mo_key(m: Dict[str, Any]) -> str:
+        return str(m.get("tracking_no") or m.get("order_no") or id(m))
+
     for p in tg_rows:
         dt = p["order_date"]
         d_obj = _parse_date_obj(dt)
@@ -431,6 +442,35 @@ def run_audit_factory(date_from: str, date_to: str) -> Dict[str, Any]:
                 if d_obj and md and -1 <= (md - d_obj).days <= 3:
                     cands.append(m)
                     used_name_fallback = True
+
+        # Strict 1-to-1 Multi-Order Matching when a customer has 2+ TG bills on the same day (e.g., 999 + 1,100):
+        # - Case A: MyOrder has 2 separate bills (999 & 1,100) -> each TG bill consumes its exact MyOrder bill 1-to-1!
+        # - Case B: MyOrder only has 1 bill (999) -> Bill #1 matches 999, Bill #2 (1,100) has 0 remaining MO bills -> flagged as MISSING (paid_not_shipped / cod_not_shipped), NEVER falsely as underpaid!
+        # - Case C: MyOrder combined both into 1 box (2,099) -> sum(TG) == sum(MO) -> both matched!
+        same_day_siblings = tg_by_phone_date.get((p.get("phone") or "", dt), []) if p.get("phone") else []
+        is_combined_box_match = False
+        if len(same_day_siblings) >= 2 and cands:
+            tracked_pool = [m for m in cands if m.get("tracking_no")] or cands
+            uniq_pool = {_mo_key(m): m for m in tracked_pool}
+            tg_day_sum = sum(int(s.get("amount") or 0) for s in same_day_siblings)
+            mo_pool_sum = sum(int(m.get("amount") or 0) for m in uniq_pool.values())
+            if abs(tg_day_sum - mo_pool_sum) <= 20:
+                is_combined_box_match = True
+            else:
+                avail = [m for k, m in uniq_pool.items() if k not in consumed_mo_keys]
+                exact_m = next((m for m in avail if abs(int(m.get("amount") or 0) - int(p.get("amount") or 0)) <= 20), None)
+                if exact_m is not None:
+                    consumed_mo_keys.add(_mo_key(exact_m))
+                    cands = [exact_m]
+                else:
+                    # Only take an unconsumed bill if it isn't reserved for an exact-match sibling on the same day!
+                    sibling_amounts = [int(s.get("amount") or 0) for s in same_day_siblings if s is not p]
+                    non_reserved = [m for m in avail if not any(abs(int(m.get("amount") or 0) - sa) <= 20 for sa in sibling_amounts)]
+                    if non_reserved:
+                        consumed_mo_keys.add(_mo_key(non_reserved[0]))
+                        cands = [non_reserved[0]]
+                    else:
+                        cands = []
 
         if not cands:
             drec["missing"] += 1
@@ -516,20 +556,6 @@ def run_audit_factory(date_from: str, date_to: str) -> Dict[str, Any]:
         # Zipcode parse guard (e.g., 10700 / 10150 when admin left amount blank in TG)
         is_zipcode_bug = (p["amount"] >= 10000 and mo_sum <= 3000)
 
-        # Multi-order same-day guard (e.g., customer ordered 2 separate bills same day: 999 + 1100):
-        # Never falsely flag Order #2 (1100) as "underpaid" by reusing Order #1's exact MyOrder match (999)!
-        same_day_sibling_matches_mo = bool(
-            p.get("phone")
-            and any(
-                (o is not p)
-                and o.get("phone") == p["phone"]
-                and o.get("order_date") == dt
-                and abs(int(o.get("amount") or 0) - mo_sum) <= 20
-                and int(o.get("amount") or 0) != int(p.get("amount") or 0)
-                for o in tg_rows
-            )
-        )
-
         if len(uniq_active) >= 2 and abs(mo_sum - p["amount"]) <= 20:
             split_shipments.append(
                 {
@@ -543,7 +569,7 @@ def run_audit_factory(date_from: str, date_to: str) -> Dict[str, Any]:
                     "trackings": [m.get("tracking_no") or m["order_no"] for m in uniq_active.values()],
                 }
             )
-        elif not is_zipcode_bug and not same_day_sibling_matches_mo and mo_sum >= 300 and (p["amount"] - mo_sum) >= 50:
+        elif not is_zipcode_bug and not is_combined_box_match and mo_sum >= 300 and (p["amount"] - mo_sum) >= 50:
             first_m = list(uniq_active.values())[0]
             drec["underpaid"] += 1
             real_underpaid.append(
