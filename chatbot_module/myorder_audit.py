@@ -234,9 +234,9 @@ def _load_telegram_orders(date_from: str, date_to: str) -> List[Dict[str, Any]]:
         fconn.row_factory = sqlite3.Row
         for r in fconn.execute(
             """
-            SELECT id, source_channel, order_date, order_time, customer_name, phone, total_sales, payment_method, sender_name, raw_text
+            SELECT id, order_date, order_time, customer_name, phone, total_sales, payment_method, sender_name, raw_text
             FROM orders
-            WHERE source_channel IN ('online', 'live') AND order_date >= ? AND order_date <= ?
+            WHERE source_channel = 'online' AND order_date >= ? AND order_date <= ?
             ORDER BY order_date DESC, order_time DESC, id DESC
             """,
             (date_from, date_to),
@@ -269,12 +269,9 @@ def _load_telegram_orders(date_from: str, date_to: str) -> List[Dict[str, Any]]:
             m_tm = re.search(r"(\d{2}:\d{2})", otime)
             if m_tm:
                 time_hhmm = m_tm.group(1)
-            ch = (r["source_channel"] or "online").strip().lower()
-            adm_label = f"[LIVE] {adm}" if ch == "live" else adm
             out.append(
                 {
                     "id": r["id"],
-                    "channel": ch,
                     "order_date": r["order_date"],
                     "order_time": time_hhmm,
                     "customer_name": display_name,
@@ -282,7 +279,7 @@ def _load_telegram_orders(date_from: str, date_to: str) -> List[Dict[str, Any]]:
                     "phone": ph,
                     "amount": int(round(float(r["total_sales"] or 0))),
                     "payment_method": _norm_payment(r["payment_method"] or ""),
-                    "admin": adm_label,
+                    "admin": adm,
                     "sku": sku_line,
                 }
             )
@@ -519,6 +516,20 @@ def run_audit_factory(date_from: str, date_to: str) -> Dict[str, Any]:
         # Zipcode parse guard (e.g., 10700 / 10150 when admin left amount blank in TG)
         is_zipcode_bug = (p["amount"] >= 10000 and mo_sum <= 3000)
 
+        # Multi-order same-day guard (e.g., customer ordered 2 separate bills same day: 999 + 1100):
+        # Never falsely flag Order #2 (1100) as "underpaid" by reusing Order #1's exact MyOrder match (999)!
+        same_day_sibling_matches_mo = bool(
+            p.get("phone")
+            and any(
+                (o is not p)
+                and o.get("phone") == p["phone"]
+                and o.get("order_date") == dt
+                and abs(int(o.get("amount") or 0) - mo_sum) <= 20
+                and int(o.get("amount") or 0) != int(p.get("amount") or 0)
+                for o in tg_rows
+            )
+        )
+
         if len(uniq_active) >= 2 and abs(mo_sum - p["amount"]) <= 20:
             split_shipments.append(
                 {
@@ -532,7 +543,7 @@ def run_audit_factory(date_from: str, date_to: str) -> Dict[str, Any]:
                     "trackings": [m.get("tracking_no") or m["order_no"] for m in uniq_active.values()],
                 }
             )
-        elif not is_zipcode_bug and mo_sum >= 300 and (p["amount"] - mo_sum) >= 50:
+        elif not is_zipcode_bug and not same_day_sibling_matches_mo and mo_sum >= 300 and (p["amount"] - mo_sum) >= 50:
             first_m = list(uniq_active.values())[0]
             drec["underpaid"] += 1
             real_underpaid.append(
