@@ -137,7 +137,7 @@ async def process_customer_turn(psid: str, trigger_type: str = "INSTANT_REPLY") 
                 upsert_conversation(
                     {
                         "psid": psid,
-                        "status": "ADMIN_REPLIED",
+                        "status": "CLOSED_GRACEFULLY",
                         "next_followup_at": None,
                     }
                 )
@@ -747,9 +747,9 @@ async def poller_loop() -> None:
                 latest_raw_mid = raw_msgs[-1].get("id")
                 unread_cnt = c.get("unread_count")
                 if existing and existing.get("last_msg_id") == latest_raw_mid:
-                    # If admin already opened & read a HANDOFF chat in Meta Inbox (unread_count == 0) -> silence SLA nags only (never kill OPEN bot replies)
+                    # If admin already opened & read a HANDOFF chat in Meta Inbox (unread_count == 0) -> close handoff cleanly (never re-arm into followup_loop!)
                     if unread_cnt == 0 and existing.get("status") in ("HANDOFF", "HANDOFF_ALERTED", "HANDOFF_CRITICAL"):
-                        upsert_conversation({"psid": psid, "status": "ADMIN_REPLIED"})
+                        upsert_conversation({"psid": psid, "status": "CLOSED_GRACEFULLY", "next_followup_at": None})
                     ex_st = existing.get("status")
                     ex_now = datetime.now(timezone.utc)
                     ex_cust_dt = parse_iso_dt(existing.get("last_customer_msg_at"))
@@ -964,7 +964,7 @@ async def poller_loop() -> None:
                     upsert_data["status"] = "WON"
                     upsert_data["next_followup_at"] = None
                 elif admin_active_recent and last_role == "admin":
-                    if not (existing and existing.get("status") in ("WON", "BLACKLISTED", "CLOSED_GRACEFULLY")):
+                    if not (existing and existing.get("status") in ("WON", "BLACKLISTED", "CLOSED_GRACEFULLY", "HANDOFF")):
                         upsert_data["status"] = "ADMIN_REPLIED"
                         upsert_data["next_followup_at"] = None
                 elif last_role == "customer" and (new_customer_msg or recover_unanswered) and (not existing or existing.get("status") != "BLACKLISTED"):
