@@ -11,7 +11,7 @@ from grill_engine import PHONE_RE
 from meta_client import meta_client
 
 SKU_RE = re.compile(r"\b(XRP\s*\d+|AR\s*\d+|JA\s*\d+)\b", re.IGNORECASE)
-SIZE_RE = re.compile(r"\b(M|L|XL|2XL|3XL|4XL|5XL)\b", re.IGNORECASE)
+SIZE_RE = re.compile(r"\b([2-6]\s*XL|XL|L|M)\b", re.IGNORECASE)
 
 
 def extract_order_from_chat(
@@ -80,7 +80,7 @@ def extract_order_from_chat(
 
     # SKUs & Size
     skus = [re.sub(r"\s+", "", s).upper() for s in SKU_RE.findall(f"{cust_joined}\n{ad_intro}\n{ad_name}")]
-    sizes = [s.upper() for s in SIZE_RE.findall(cust_joined)]
+    sizes = [re.sub(r"\s+", "", s).upper() for s in SIZE_RE.findall(cust_joined)]
     if skus:
         sku_part = "/".join(dict.fromkeys(skus))
     elif "กระโปรง" in f"{cust_joined} {ad_intro}":
@@ -318,7 +318,7 @@ def update_order_and_reconfirm(
 
     new_items = existing["items"]
     skus = [re.sub(r"\s+", "", s).upper() for s in SKU_RE.findall(last_cust_text)]
-    sizes = [s.upper() for s in SIZE_RE.findall(last_cust_text)]
+    sizes = [re.sub(r"\s+", "", s).upper() for s in SIZE_RE.findall(last_cust_text)]
     if skus or sizes:
         old_parts = existing["items"].split("/")
         sku_part = "/".join(dict.fromkeys(skus)) if skus else old_parts[0]

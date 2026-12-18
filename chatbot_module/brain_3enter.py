@@ -594,7 +594,8 @@ def _build_fallback_3enter(
         ]
 
     # -1g. Direct ready-to-buy order with explicit size(s) + buy/payment intent (e.g. "เอา 2 ตัว ไซส์ L กับ XL เก็บปลายทาง")
-    _picked_sizes = re.findall(r"(?<![A-Za-z0-9])(4XL|3XL|2XL|XL|L|M)(?![A-Za-z0-9])", last_cust.upper())
+    _norm_lc = re.sub(r"(?<![A-Za-z0-9])([2-6])\s+XL(?![A-Za-z0-9])", r"\1XL", last_cust.upper())
+    _picked_sizes = re.findall(r"(?<![A-Za-z0-9])(6XL|5XL|4XL|3XL|2XL|XL|L|M)(?![A-Za-z0-9])", _norm_lc)
     _picked_sizes_uniq = list(dict.fromkeys(_picked_sizes))
     _has_buy_verb = bool(re.search(r"(เอา|รับ|สั่ง|จัด)", last_cust))
     _has_pay_in_last = bool(re.search(r"(ปลายทาง|cod|โอน)", last_cust, re.I))
@@ -1435,6 +1436,7 @@ def generate_3enter_reply(
             for m in messages[-16:]:
                 role = "ลูกค้า" if m.get("sender_role") == "customer" else "แอดมิน/บอท"
                 txt = (m.get("text") or "").strip()
+                txt = re.sub(r"(?<![A-Za-z0-9])([2-6])\s+(XL)(?![A-Za-z0-9])", r"\1\2", txt, flags=re.I)
                 if txt.startswith("[IMAGE:"):
                     txt = "[ลูกค้าส่งรูปภาพสินค้า/อ้างอิง]"
                 elif txt == "[STICKER]":
@@ -1466,7 +1468,8 @@ def generate_3enter_reply(
                 saved_addr_short
                 or re.search(r"(สรุปออเดอร์|รับออเดอร์|จัดส่งให้|ที่อยู่\s*:|เบอร์\s*:|0[689]\d[\-\s]?\d{3}[\-\s]?\d{4}|รหัส\s*:|ตำบล|อำเภอ|แขวง|เขต)", all_hist_txt)
             )
-            past_size_matches = re.findall(r"\b(4XL|3XL|2XL|XL|L|M)\b", all_hist_txt.upper())
+            _all_hist_norm = re.sub(r"(?<![A-Za-z0-9])([2-6])\s+XL(?![A-Za-z0-9])", r"\1XL", all_hist_txt.upper())
+            past_size_matches = re.findall(r"\b(6XL|5XL|4XL|3XL|2XL|XL|L|M)\b", _all_hist_norm)
             past_size_hint = past_size_matches[-1] if past_size_matches else ""
             # Detect past payment preference (โอน vs เก็บปลายทาง) so VIP Assumptive Close matches their exact habit!
             pay_matches = re.findall(r"(ปลายทาง|cod|โอนแล้ว|โอนเงิน|สลิป|พร้อมเพย์|ยอดโอน)", all_hist_txt, re.I)
