@@ -1492,17 +1492,21 @@ def generate_3enter_reply(
             # 1) If the current Ad/Post (ad_context) has an explicit promo/price -> LOCK 100% to today's Ad (NEVER let old chat promos override!).
             # 2) Otherwise scan ONLY current active session (<= 12h) so expired promos from previous days/weeks NEVER leak into today's quote!
             def _detect_promo_flags(blob: str) -> Dict[str, bool]:
+                is_clearance = bool(re.search(r"clearance|เคลียร์ไซส์|เหลือเพียง", blob, re.I))
                 has_1950_ex = bool(re.search(r"1,?950", blob))
                 has_1999 = (not has_1950_ex) and bool(re.search(r"(?:1,?999|คละทุกรุ่น|โปรเซนทรัล\s*1\s*แถม\s*1|1\s*แถม\s*1)", blob, re.I))
                 has_2300 = (not has_1999) and bool(re.search(r"(?:2,?300|ได้ฟรี\s*1|รวม\s*3\s*ชิ้น)", blob))
                 has_1950 = has_1950_ex and (not has_1999) and (not has_2300)
-                has_1090 = bool(re.search(r"(?:\b1,?090\b|\b2,?100\b|สี่ส่วน|ยาว\s*26|XRP70)", blob, re.I))
+                # NEVER apply 4-quarter pair promo (2 ตัว 2,100 / 1,390) to Clearance SALE 1,090 posts!
+                has_1090 = (not is_clearance) and bool(re.search(r"(?:\b1,?090\b|\b2,?100\b|สี่ส่วน|ยาว\s*26|XRP70)", blob, re.I))
+                has_clearance_1090 = is_clearance and bool(re.search(r"\b1,?090\b", blob))
                 has_990 = bool(re.search(r"\b(?:990|999)\b", blob))
                 has_1100 = bool(re.search(r"\b(?:1,?100|1,?111|1,?140)\b", blob))
-                has_1290 = bool(re.search(r"\b1,?290\b", blob)) and not (has_1999 or has_2300 or has_1950 or has_1090 or has_990 or has_1100)
+                has_1290 = (not is_clearance) and bool(re.search(r"\b1,?290\b", blob)) and not (has_1999 or has_2300 or has_1950 or has_1090 or has_990 or has_1100)
                 return {
                     "1999": has_1999, "2300": has_2300, "1950": has_1950,
-                    "1090": has_1090, "990": has_990, "1100": has_1100, "1290": has_1290,
+                    "1090": has_1090, "clearance_1090": has_clearance_1090,
+                    "990": has_990, "1100": has_1100, "1290": has_1290,
                 }
 
             ad_flags = _detect_promo_flags(ad_context)
@@ -1516,6 +1520,7 @@ def generate_3enter_reply(
             chat_has_2300 = _pf["2300"]
             chat_has_1950 = _pf["1950"]
             chat_has_1090 = _pf["1090"]
+            chat_has_clearance_1090 = _pf.get("clearance_1090", False)
             chat_has_990 = _pf["990"]
             chat_has_1100 = _pf["1100"]
             chat_has_1290 = _pf["1290"]
@@ -1525,6 +1530,8 @@ def generate_3enter_reply(
                 price_lock_rule = "- ล็อกโปรตาม Ads/แชทปัจจุบัน 100%: ซื้อ 2 ตัว แถมฟรีเสื้อยืด 1 ตัว (รวม 3 ชิ้น) จ่ายเพียง 2,300 บาท เท่านั้น! ห้ามพูด 1,950 หรือ 2,400 เด็ดขาด!"
             elif chat_has_1950:
                 price_lock_rule = "- ล็อกโพส/ราคาแชทนี้ 100%: โพสโปร 1 แถม 1 = 1,950 บาท (โอนส่งฟรี / ปลายทาง +50 = 2,000) ห้ามพูด 1,290, 2,400 หรือ 1,590 เด็ดขาด!"
+            elif chat_has_clearance_1090:
+                price_lock_rule = "- ล็อกโพส Clearance SALE 1,090 บาท 100%: ราคาเคลียร์ไซส์ตัวละ 1,090 บาทเท่านั้น! ห้ามพูดโปร 2 ตัว 2,100 หรือ 2,400 หรือ 1,390 หรือ 1,590 เด็ดขาด!"
             elif chat_has_1090:
                 price_lock_rule = "- ล็อกโพส/ราคาแชทนี้ 100%: โพสยีนส์สี่ส่วนปักฉลุ (สีฟ้า/สีดำ ยาว 26 นิ้ว) ราคา 1,090 / โปร 2 ตัว 2,100 เท่านั้น! ห้ามพูด 1,290, 2,400, 1,950 หรือ 1,590 เด็ดขาด!"
             elif chat_has_990 or chat_has_1100:
@@ -1575,10 +1582,15 @@ def generate_3enter_reply(
                 "(C) พิมพ์ 'เอว/ไซส์' -> Enter 1 บอกไซส์เป๊ะทันที + Enter 2 บังคับอัพเซล 2 ตัวหรือจับเซตเสื้อเข้าชุดตรงโปรโพส (เช่น 2 ตัว 2,400 / เซตเสื้อ 1,590 / 4 ส่วน 2 สี 2,100 / 1 แถม 1 1,999) + Enter 3 ปิดด้วยทางเลือก A/B ขอชื่อ-ที่อยู่-เบอร์โทรเพื่อเปิดบิลส่งรอบวันนี้ทันที!",
                 "- กฎเหล็ก #10 ห้ามเขียนราคาเป็นตัวอักษรไทยเด็ดขาด (เช่น 'เก้าสิบเก้าบาท') — ห้ามเดาราคาเองถ้าลูกค้าถามข้ามรุ่น (เช่น ถามขาสั้น/กระโปรง/ขายาวที่ยังไม่มีราคาในแชทหรือโพสต์ ห้ามมั่วบอก 990/1,090/1,290 เด็ดขาด ให้บอกว่าเดี๋ยวแอดมินเช็กราคารุ่นนั้นให้เป๊ะๆ)! ห้ามใช้คำเว่อร์อย่าง 'ลดกระหน่ำ / ลดจุกๆ / เซลล์กระหน่ำ' เด็ดขาด! และห้ามพูดว่า 'ส่งรูปงานจริงให้ดูแล้ว' หรือ 'สนใจดูรูปเพิ่มเติมแจ้งได้เลย' เพราะระบบปิดส่งรูปสินค้ากันผิดรุ่น!",
             ]
-            if branch == "ONLINE" and intent != "ASK_BRANCH":
+            _is_store_visit = branch in ("KORAT", "KKC", "UDN") or any(k in session_12h_txt for k in ("ไปซื้อเอง", "แวะหน้าร้าน", "ไปลองที่ร้าน", "เซ็นทรัลขอนแก่น", "เซ็นทรัลโคราช", "เซ็นทรัลอุดร"))
+            if _is_store_visit:
+                no_repeat_rules.append(
+                    f"- กฎลูกค้าหน้าร้าน ({branch}): ลูกค้ากำลังคุยเรื่องแวะไปซื้อ/ลองเองที่หน้าร้าน -> "
+                    "**ห้ามถาม 'รับเป็นโอนหรือปลายทางดีคะ พิมพ์ชื่อที่อยู่ไว้ได้เลย' เด็ดขาด!** และ **ห้ามพูดว่า 'ราคาเท่ากับออนไลน์'** (โปรหน้าร้านแยกจากออนไลน์!) "
+                    "ให้ชวนแวะมาลองจริงที่สาขา บอกว่ามีหลายรุ่นหลายไซส์ให้ลองใส่จริงหน้าร้านได้เลย!"
+                )
+            elif branch == "ONLINE" and intent != "ASK_BRANCH":
                 no_repeat_rules.append("- แชทนี้อยู่ช่องทาง ONLINE: ห้ามเอ่ยถึงหน้าร้านหรือสาขาโคราช/ขอนแก่น/อุดรเด็ดขาด")
-            elif branch in ("KORAT", "KKC", "UDN"):
-                no_repeat_rules.append(f"- แชทนี้อยู่สาขา {branch} ({BRANCH_MAP.get(branch, '')}): ห้ามเอ่ยถึงสาขาอื่นเด็ดขาด และตอบให้ตรงบริบทล่าสุดของลูกค้า")
             if already_covered.get("sent_price"):
                 no_repeat_rules.append("- ห้ามบอกราคาซ้ำแบบเดิม ให้เสริมความคุ้มค่าแทน")
             if already_covered.get("sent_branch_kkc") or already_covered.get("sent_branch_korat") or already_covered.get("sent_branch_udn"):
@@ -1794,6 +1806,7 @@ def generate_3enter_reply(
                                 .replace("ลดกระหน่ำ", "ราคาพิเศษ")
                                 .replace("เซลล์กระหน่ำ", "ราคาพิเศษ")
                                 .replace("ลดจุกๆ", "ราคาคุ้มมาก")
+                                .replace("แจ้งความประสงค์ได้เลยค่ะ", "แจ้งไซส์หรือแบบที่สนใจได้เลยนะคะ")
                             )
                             if re.search(r"(ยอดโอน|ยอดรวม|ยอดทั้งหมด|รวมทั้งหมด|รวมเป็น|ยอดชำระ)", b_line):
                                 quoted_nums = [re.sub(r",", "", n) for n in re.findall(r"\b\d{1,2},?\d{3}\b", b_line)]
