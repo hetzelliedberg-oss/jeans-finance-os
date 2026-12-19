@@ -110,6 +110,7 @@ def _parse_active_stock_xlsx(xlsx_bytes: bytes) -> Dict[str, Any]:
                 "reason": str(row[1] or "").strip(),
                 "sku": str(row[2] or "").strip(),
                 "qty": _num(row[3]),
+                "tracking": str(row[4] or "").strip() if len(row) > 4 else "",
             })
         if len(row) > 8 and (row[7] is not None or _num(row[8]) != 0):
             outs.append({
@@ -192,25 +193,40 @@ def _load_tg_and_myorder_since(start_date: str) -> Tuple[Dict[str, Dict[str, int
         finally:
             conn.close()
 
-    from db import get_conn
-    with get_conn() as c2:
-        for r in c2.execute(
-            "SELECT order_date, customer_name, phone, amount, parcel_status FROM myorder_sync WHERE order_date >= ?",
-            (start_date,),
-        ).fetchall():
-            d = r["order_date"]
-            mo_by_day[d]["total"] += 1
-            amt = _num(r["amount"])
-            st = str(r["parcel_status"] or "")
-            if any(k in st for k in ("ตีกลับ", "ยกเลิก")):
-                mo_by_day[d]["returned"] += 1
-            if amt == 1:
-                ph = re.sub(r"\D", "", str(r["phone"] or ""))
-                nm = str(r["customer_name"] or "")
-                if ph in BRANCH_PHONES or any(k in nm for k in BRANCH_NAMES):
-                    mo_by_day[d]["branch_1b"] += 1
-                else:
-                    mo_by_day[d]["cust_1b"] += 1
+    # Query myorder_sync from finance_hub.db first (where Render stores 18,400+ synced MyOrder rows), fallback to chatbot.db
+    mo_rows = []
+    if fp and os.path.exists(fp):
+        try:
+            fconn = sqlite3.connect(fp, timeout=5.0)
+            fconn.row_factory = sqlite3.Row
+            mo_rows = fconn.execute(
+                "SELECT order_date, customer_name, phone, amount, parcel_status FROM myorder_sync WHERE order_date >= ?",
+                (start_date,),
+            ).fetchall()
+            fconn.close()
+        except Exception:
+            mo_rows = []
+    if not mo_rows:
+        from db import get_conn
+        with get_conn() as c2:
+            mo_rows = c2.execute(
+                "SELECT order_date, customer_name, phone, amount, parcel_status FROM myorder_sync WHERE order_date >= ?",
+                (start_date,),
+            ).fetchall()
+    for r in mo_rows:
+        d = r["order_date"]
+        mo_by_day[d]["total"] += 1
+        amt = _num(r["amount"])
+        st = str(r["parcel_status"] or "")
+        if any(k in st for k in ("ตีกลับ", "ยกเลิก")):
+            mo_by_day[d]["returned"] += 1
+        if amt == 1:
+            ph = re.sub(r"\D", "", str(r["phone"] or ""))
+            nm = str(r["customer_name"] or "")
+            if ph in BRANCH_PHONES or any(k in nm for k in BRANCH_NAMES):
+                mo_by_day[d]["branch_1b"] += 1
+            else:
+                mo_by_day[d]["cust_1b"] += 1
 
     return tg_by_day, mo_by_day
 
@@ -386,8 +402,8 @@ def check_stock_3way_auto_alert() -> Dict[str, Any]:
     tok = os.getenv("TELEGRAM_BOT_TOKEN", "")
     if tok:
         owner_id = (st.get("TELEGRAM_OWNER_ID") or os.getenv("TELEGRAM_OWNER_ID", "") or "2146749969").strip()
+        office_id = (st.get("TELEGRAM_OFFICE_LOPBURI_CHAT_ID") or os.getenv("TELEGRAM_OFFICE_LOPBURI_CHAT_ID", "-5519732256")).strip()
         _send_tg(tok, owner_id, msg)
-        office_id = (st.get("TELEGRAM_OFFICE_CHAT_ID") or os.getenv("TELEGRAM_OFFICE_CHAT_ID", "")).strip()
         if office_id and office_id != owner_id:
             _send_tg(tok, office_id, msg)
     return {"ok": True, "alerted": True, "flags": len(rep["red_flags"])}

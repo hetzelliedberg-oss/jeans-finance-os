@@ -2350,7 +2350,7 @@ async def api_stock_3way_audit_telegram(chat_id: Optional[str] = None):
     rep = await asyncio.to_thread(run_stock_3way_audit, True)
     msg = format_stock_3way_telegram(rep)
     tok = os.getenv("TELEGRAM_BOT_TOKEN", "")
-    target = (chat_id or get_settings().get("TELEGRAM_OFFICE_CHAT_ID") or os.getenv("TELEGRAM_OFFICE_CHAT_ID") or get_settings().get("TELEGRAM_OWNER_ID") or "2146749969").strip()
+    target = (chat_id or get_settings().get("TELEGRAM_OFFICE_LOPBURI_CHAT_ID") or os.getenv("TELEGRAM_OFFICE_LOPBURI_CHAT_ID", "-5519732256")).strip()
     ok = bool(tok and _send_tg(tok, target, msg))
     return {"ok": ok, "sent_to": target, "summary": rep.get("summary"), "red_flags": rep.get("red_flags")}
 
