@@ -21,6 +21,7 @@ _SHORT = re.compile(r"ขา\s*สั้น|สั้นหนึ่ง|สี�
 _PRICE = re.compile(r"(?<![\d/:.])(\d{1,2},\d{3}|\d{3,4})\s*(?:฿|บาท|บ\b)")
 _THAI_BAD_PRICE = re.compile(r"(?:เก้าสิบเก้า|ห้าสิบ|ร้อย|สองร้อย|สามร้อย|สี่ร้อย|ห้าร้อย|หกร้อย|เจ็ดร้อย|แปดร้อย)\s*บาท")
 _HYPE_WORDS = re.compile(r"ลดกระหน่ำ|เซลล์กระหน่ำ|ลดจุกๆ|ลดราคาถล่มทลาย")
+_SHIRT_OOS_UPSELL = re.compile(r"(?:รับ|เพิ่ม|จับ|คู่|เซ็ต|เซต|แถม|พ่วง).{0,14}เสื้อ|เสื้อ(?:เข้าเซ็ต|เข้าเซต|เข้าชุด|ใส่คู่|ยืด)|เพิ่มแค่\s*300")
 _FAKE_PHOTO = re.compile(r"ส่งรูป(?:งานจริง|สินค้า|เพิ่มเติม|ให้ดู|ทรง|สี).{0,20}(?:ให้ดู|เลย|นะคะ|ค่ะ)|สนใจดูรูป.{0,20}เพิ่มเติม")
 
 
@@ -112,6 +113,9 @@ def guard_bubbles(messages: List[Dict[str, Any]], bubbles: List[str]) -> Tuple[L
         if _HYPE_WORDS.search(b):
             b = _HYPE_WORDS.sub("ราคาพิเศษ", b)
             reasons.append("fix:strip_hype_words")
+        if _SHIRT_OOS_UPSELL.search(b) and "หมด" not in b:
+            b = "รับเพิ่มอีกรุ่นไว้สลับใส่รอบเดียวกันไหมคะ ส่งฟรีพร้อมกันคุ้มกว่าเยอะเลยค่ะ"
+            reasons.append("fix:block_shirt_oos_upsell")
         if _FAKE_PHOTO.search(b):
             reasons.append("drop:fake_photo_promise")
             continue
