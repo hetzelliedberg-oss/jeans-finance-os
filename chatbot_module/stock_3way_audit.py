@@ -319,8 +319,29 @@ def run_stock_3way_audit(force_refresh: bool = False) -> Dict[str, Any]:
     red_flags = []
     if startup_diff != 0:
         red_flags.append(f"🚨 ยอดตั้งต้นไม่ตรงหัวตาราง: เขียน {startup_header_qty:,} ตัว แต่คีย์จริง {startup_actual_qty:,} ตัว (หาย {startup_diff:+,} ตัว)")
-    if total_stock_sales_pcs != total_tg_pcs:
-        red_flags.append(f"🔴 ตัดสต็อกขายไม่ตรง TG ({start_date}–ปัจจุบัน): TG ขาย {total_tg_pcs:,} ตัว vs ตัดสต็อก {total_stock_sales_pcs:,} ตัว (ส่วนต่าง {total_stock_sales_pcs - total_tg_pcs:+,} ตัว)")
+    # Completed days only (today is still in progress -> never alert on partial day)
+    today_str = datetime.now(BKK).strftime("%Y-%m-%d")
+    done = [d for d in daily_recon if d["date"] < today_str]
+    done_tg = sum(d["tg_pcs"] for d in done)
+    done_stock = sum(d["stock_out_sales_pcs"] for d in done)
+    if done and done_tg != done_stock:
+        red_flags.append(f"🔴 ตัดสต็อกขายไม่ตรง TG (ถึงเมื่อวาน): TG ขาย {done_tg:,} ตัว vs ตัดสต็อก {done_stock:,} ตัว (ส่วนต่าง {done_stock - done_tg:+,} ตัว)")
+    for d in done:
+        dd = d["date"][5:]
+        if d["sales_gap_pcs"] != 0:
+            red_flags.append(f"🔴 {dd} ตัดสต็อกขายไม่ตรง: TG {d['tg_pcs']} ตัว vs สต็อก {d['stock_out_sales_pcs']} ตัว ({d['sales_gap_pcs']:+d})")
+        if d["myorder_cust_1b"] > 0 and d["stock_out_exchange_pcs"] == 0:
+            red_flags.append(f"🔁 {dd} มีบิล 1฿ ลูกค้า {d['myorder_cust_1b']} บิลใน MyOrder แต่ไม่มีตัดสต็อก 'ส่งเปลี่ยน' (ของออกโดยไม่ลงสต็อก?)")
+        if d["stock_out_exchange_pcs"] > 0 and d["myorder_cust_1b"] == 0:
+            red_flags.append(f"🔁 {dd} ตัดสต็อกส่งเปลี่ยน {d['stock_out_exchange_pcs']} ตัว แต่ไม่มีบิล 1฿ ใน MyOrder (ส่งโดยไม่มีค่าส่ง/ไม่มีเลขพัสดุ?)")
+        if d["myorder_branch_1b"] > 0 and d["stock_out_branch_pcs"] == 0:
+            red_flags.append(f"🏢 {dd} มีบิล 1฿ สาขา {d['myorder_branch_1b']} บิล แต่ไม่มีตัดสต็อก 'ส่งสาขา'")
+        if d["stock_out_branch_pcs"] > 0 and d["myorder_branch_1b"] == 0:
+            red_flags.append(f"🏢 {dd} ตัดสต็อกส่งสาขา {d['stock_out_branch_pcs']} ตัว แต่ไม่มีบิล 1฿ สาขาใน MyOrder (ของออกไม่ผ่านค่าส่ง?)")
+    tot_mo_ret = sum(d["myorder_returned"] for d in daily_recon)
+    tot_od_ret = sum(d["stock_in_return_pcs"] for d in daily_recon)
+    if tot_mo_ret > tot_od_ret:
+        red_flags.append(f"↩️ พัสดุตีกลับใน MyOrder ({tot_mo_ret} บิล) > รับเข้าตีกลับ OneDrive ({tot_od_ret} ตัว) — เช็คของตีกลับเข้าคลัง!")
     if shrink_rows:
         red_flags.append(f"🚨 พบรายการปรับสต็อก/นับหาย/เหตุผลว่าง: {len(shrink_rows)} รายการ ({sum(int(x['qty']) for x in shrink_rows):,} ตัว)")
     if parsed["daily_missing_tracking"] > 0:
@@ -407,3 +428,50 @@ def check_stock_3way_auto_alert() -> Dict[str, Any]:
         if office_id and office_id != owner_id:
             _send_tg(tok, office_id, msg)
     return {"ok": True, "alerted": True, "flags": len(rep["red_flags"])}
+
+
+_RT: Dict[str, float] = {"last_run": 0.0}
+
+
+def check_stock_3way_realtime() -> Dict[str, Any]:
+    """Near-real-time watcher (called every loop tick, self-throttled to ~8 min, 08:00-22:59 BKK).
+    Re-downloads OneDrive + re-reads Telegram/MyOrder, alerts Owner DM + Office Lopburi ONLY for NEW red flags
+    (dedupe by flag text). Full digest at 10:00 and 18:00."""
+    import hashlib
+    now = datetime.now(BKK)
+    if now.hour < 8 or now.hour > 22:
+        return {"skipped": "quiet_hours"}
+    if time.time() - _RT["last_run"] < 480:
+        return {"skipped": "throttle"}
+    _RT["last_run"] = time.time()
+    rep = run_stock_3way_audit(force_refresh=True)
+    st = get_settings()
+    try:
+        seen = set(json.loads(st.get("stock_3way_seen") or "[]"))
+    except Exception:
+        seen = set()
+    flags = rep.get("red_flags") or []
+    keys = {hashlib.md5(f.encode("utf-8")).hexdigest()[:12]: f for f in flags}
+    new_flags = [f for k, f in keys.items() if k not in seen]
+    update_setting("stock_3way_seen", json.dumps(list(keys.keys())))
+
+    digest_slot = f"{now.strftime('%Y-%m-%d')}-{now.hour}"
+    send_digest = now.hour in (10, 18) and st.get("stock_3way_digest_slot", "") != digest_slot
+    if not new_flags and not send_digest:
+        return {"ok": True, "alerted": False, "flags": len(flags)}
+    if send_digest:
+        update_setting("stock_3way_digest_slot", digest_slot)
+        msg = format_stock_3way_telegram(rep)
+    else:
+        lines = ["🆕 ตรวจพบความผิดปกติใหม่ (3-Way Audit: OneDrive ↔ Telegram ↔ MyOrder)", f"เวลา {now.strftime('%d/%m %H:%M')}", ""]
+        lines += [f"• {f}" for f in new_flags]
+        msg = "\n".join(lines)
+    from telegram_notifier import _send_tg
+    tok = os.getenv("TELEGRAM_BOT_TOKEN", "")
+    if tok:
+        owner_id = (st.get("TELEGRAM_OWNER_ID") or os.getenv("TELEGRAM_OWNER_ID", "") or "2146749969").strip()
+        office_id = (st.get("TELEGRAM_OFFICE_LOPBURI_CHAT_ID") or os.getenv("TELEGRAM_OFFICE_LOPBURI_CHAT_ID", "-5519732256")).strip()
+        _send_tg(tok, owner_id, msg)
+        if office_id and office_id != owner_id:
+            _send_tg(tok, office_id, msg)
+    return {"ok": True, "alerted": True, "new": len(new_flags), "digest": send_digest}

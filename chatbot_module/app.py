@@ -1269,8 +1269,8 @@ async def ads_monitor_loop() -> None:
                 from movement_watch import run_movement_watch
                 await asyncio.to_thread(run_movement_watch)
                 try:
-                    from stock_3way_audit import check_stock_3way_auto_alert
-                    await asyncio.to_thread(check_stock_3way_auto_alert)
+                    from stock_3way_audit import check_stock_3way_realtime
+                    await asyncio.to_thread(check_stock_3way_realtime)
                 except Exception:
                     pass
             except Exception as _mw:
@@ -2156,6 +2156,14 @@ async def api_myorder_audit(req: MyOrderAuditPayload):
     report = await asyncio.to_thread(run_myorder_cross_audit, req.orders, req.days_back)
     if req.send_telegram:
         await _send_myorder_audit_telegram(report)
+    if req.orders:
+        async def _instant_watch():
+            try:
+                from movement_watch import run_movement_watch
+                await asyncio.to_thread(run_movement_watch)
+            except Exception:
+                pass
+        asyncio.create_task(_instant_watch())
     return report
 
 
