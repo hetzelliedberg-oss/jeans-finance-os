@@ -94,7 +94,7 @@ def guard_bubbles(messages: List[Dict[str, Any]], bubbles: List[str]) -> Tuple[L
         if (999 in recent_p) and (990 not in recent_p) and re.search(r"(?<!\d)990(?!\d)", b):
             b = re.sub(r"(?<!\d)990(?!\d)", "999", b)
             reasons.append("fix:990_to_999")
-        if FAKE_OOS_RE.search(b) and "หมด" not in chat_all and "เหลือเพียง" not in chat_all:
+        if FAKE_OOS_RE.search(b) and "เสื้อ" not in b and "หมด" not in chat_all and "เหลือเพียง" not in chat_all:
             reasons.append("drop:fake_out_of_stock")
             continue
         if not has_multi_color and ANOTHER_COLOR_RE.search(b):
