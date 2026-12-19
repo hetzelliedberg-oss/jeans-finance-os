@@ -501,14 +501,19 @@ def grill_conversation(
                 "already_covered": covered,
             }
 
-    # 2a-ter. Explicit customer defer/closing or bot-annoyance ("ข้อความอัตโนมัติ", "บอทหรอ", "ai หรอ", "เดี๋ยวสิ้นเดือนทักไปสั่ง") ->
-    bot_annoy_pats = (r"ข้อความอัตโนมัติ", r"ตอบอัตโนมัติ", r"บอทหรอ", r"บอทเหรอ", r"ai\s*หรอ", r"เอไอหรอ", r"น่ารำคาญ", r"รำคาญ")
-    if any(re.search(p, last_cust_text, re.IGNORECASE) for p in bot_annoy_pats):
+    # 2a-ter. Explicit customer anger / stop command / bot-annoyance -> INSTANT BLACKLIST & PERMANENT SILENCE!
+    bot_annoy_pats = (
+        r"ข้อความอัตโนมัติ", r"ตอบอัตโนมัติ", r"บอทหรอ", r"บอทเหรอ", r"ai\s*หรอ", r"เอไอหรอ",
+        r"น่ารำคาญ", r"รำคาญ", r"หยุดเลย", r"หยุดส่ง", r"หยุดทัก", r"หยุดตอบ", r"หยุดเถอะ",
+        r"ไม่ต้องส่ง", r"ไม่ต้องทัก", r"ไม่ต้องตอบ", r"เลิกทัก", r"เลิกส่ง",
+        r"ตื๊อ", r"เซ้าซี้", r"ไม่ฟังลูกค้า", r"ขายของไม่ได้หรอก", r"บล็อกเพจ", r"จะบล็อก",
+    )
+    if any(re.search(p, last_cust_text, re.IGNORECASE) or re.search(p, unhandled_joined, re.IGNORECASE) for p in bot_annoy_pats):
         return {
             "decision": "BLOCK",
             "blacklist": True,
             "end_conversation": True,
-            "reason": "Customer noticed auto-bot or expressed annoyance -> Blacklist chat silently for human admin",
+            "reason": "Customer demanded stop or expressed annoyance -> Blacklist chat permanently & stay 100% silent",
             "branch": branch,
             "intent": intent,
             "already_covered": covered,
@@ -535,6 +540,8 @@ def grill_conversation(
         r"สิ้นเดือน", r"เงินเดือนออก", r"เดี๋ยวทักไปสั่ง", r"เดี๋ยวค่อยสั่ง", r"ค่อยสั่ง",
         r"ไว้ก่อน", r"ยังก่อน", r"เดี๋ยวค่อย", r"รอเงิน", r"ค่อยทัก", r"ทักไปใหม่",
         r"ไว้ทีหลัง", r"ดูไว้ก่อน", r"ขอคิดดูก่อน", r"ไว้โอกาสหน้า", r"ยังไม่รีบ",
+        r"ยังไม่ต้องการ", r"ไม่ต้องการ", r"ยังไม่เอา", r"ไม่เอาค่ะ", r"ไม่เอาคะ", r"ไม่เอาครับ", r"ไม่เอาแล้ว",
+        r"ไม่สนใจแล้ว", r"ไม่สนใจค่ะ", r"ไม่สนใจคะ", r"ไม่ซื้อแล้ว", r"ไม่ซื้อค่ะ", r"ผ่านก่อน",
         r"สั่งแล้ว", r"สั่งออนไลน์แล้ว", r"สั่งไปแล้ว", r"รอรับของ", r"รอของ",
     )
     if any(re.search(p, last_cust_text, re.IGNORECASE) for p in defer_or_ordered_pats) or (
