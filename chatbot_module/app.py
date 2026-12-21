@@ -1268,6 +1268,11 @@ async def ads_monitor_loop() -> None:
             try:
                 from movement_watch import run_movement_watch
                 await asyncio.to_thread(run_movement_watch)
+                try:
+                    from stock_3way_audit import check_stock_3way_realtime
+                    await asyncio.to_thread(check_stock_3way_realtime)
+                except Exception:
+                    pass
             except Exception as _mw:
                 print(f"[MovementWatch] {_mw}")
             dry_run = get_bool_setting("dry_run_mode", False) or (not get_bool_setting("ads_auto_cut_enabled", False))
@@ -2151,6 +2156,14 @@ async def api_myorder_audit(req: MyOrderAuditPayload):
     report = await asyncio.to_thread(run_myorder_cross_audit, req.orders, req.days_back)
     if req.send_telegram:
         await _send_myorder_audit_telegram(report)
+    if req.orders:
+        async def _instant_watch():
+            try:
+                from movement_watch import run_movement_watch
+                await asyncio.to_thread(run_movement_watch)
+            except Exception:
+                pass
+        asyncio.create_task(_instant_watch())
     return report
 
 
@@ -2330,4 +2343,22 @@ async def api_audit_factory_telegram(days: int = 7):
         lines.append(f"  📦 ค้างส่ง: {x['order_date']} {x['customer_name']} ({x['tracking_no']}) ฿{x['amount']:,}")
     ok = await send_telegram_text("\n".join(lines))
     return {"ok": ok, "summary": s, "counts": c}
+
+
+@app.get("/api/stock-3way-audit")
+async def api_stock_3way_audit(refresh: bool = False):
+    from stock_3way_audit import run_stock_3way_audit
+    return await asyncio.to_thread(run_stock_3way_audit, refresh)
+
+
+@app.post("/api/stock-3way-audit/telegram")
+async def api_stock_3way_audit_telegram(chat_id: Optional[str] = None):
+    from stock_3way_audit import run_stock_3way_audit, format_stock_3way_telegram
+    from telegram_notifier import _send_tg
+    rep = await asyncio.to_thread(run_stock_3way_audit, True)
+    msg = format_stock_3way_telegram(rep)
+    tok = os.getenv("TELEGRAM_BOT_TOKEN", "")
+    target = (chat_id or get_settings().get("TELEGRAM_OFFICE_LOPBURI_CHAT_ID") or os.getenv("TELEGRAM_OFFICE_LOPBURI_CHAT_ID", "-5519732256")).strip()
+    ok = bool(tok and _send_tg(tok, target, msg))
+    return {"ok": ok, "sent_to": target, "summary": rep.get("summary"), "red_flags": rep.get("red_flags")}
 
