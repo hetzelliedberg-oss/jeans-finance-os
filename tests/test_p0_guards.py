@@ -27,17 +27,18 @@ assert any("752-0-608832" in x and "สุพัตรา" in x for x in out1) a
 out2 = _enforce_1line_human_bubbles(["[ADMIN_SENT_IMAGE] หน้าร้านมีโปร 2 ตัวลด 20% นะคะ", "พี่สะดวกแวะมาวันไหนดีคะ?"])
 assert all("ลด 20%" not in x and "สะดวก" not in x and "?" not in x and "[ADMIN_SENT" not in x for x in out2), f"T2 FAIL: {out2}"
 
-# 3. Verified SIZE_CHART sent even immediately after [ADMIN_SENT_IMAGE]
+# 3. Strict Branch-Only Photo Lock (boss order Dec 21): ZERO size-chart & ZERO product photos — ONLY branch storefront photos!
 assert pick_images_for_reply(
     [{"sender_role": "admin", "text": "[ADMIN_SENT_IMAGE]"}, {"sender_role": "customer", "text": "ขอดูตารางไซส์ด้วยค่ะ"}],
     intent="ASK_SIZE",
-) == ["attachment_id:1857306062190394"], "T3 SIZE_CHART FAIL"
+) == [], "T3 ZERO_SIZE_CHART_PHOTO FAIL"
 
-# 4. Photo policy (boss order, commits 564fb50/e7b1fff): ZERO product SKU photos (skirt/flare/rhinestone) — only verified size chart + branch storefront
+# 4. Photo policy: ZERO product SKU photos, ONLY verified branch storefront photos (KKC/KORAT/UDN)
 assert pick_images_for_reply([{"sender_role": "customer", "text": "ขอดูแบบกระโปรงหน่อยค่ะ"}], "ASK_STOCK_MODEL") == []
 assert pick_images_for_reply([{"sender_role": "customer", "text": "ขอดูขาม้าหน่อยค่ะ"}], "ASK_STOCK_MODEL") == []
 assert pick_images_for_reply([{"sender_role": "customer", "text": "ขอดูลายเพชรค่ะ"}], "ASK_STOCK_MODEL") == []
 assert pick_images_for_reply([{"sender_role": "customer", "text": "หน้าร้านอยู่ตรงไหนคะ"}], "ASK_BRANCH", branch="UDN") == ["attachment_id:1438370284538274"]
+assert pick_images_for_reply([{"sender_role": "customer", "text": "หน้าร้านโคราชอยู่ตรงไหนคะ"}], "ASK_BRANCH", branch="KORAT") == ["attachment_id:2228176728130443"]
 assert pick_images_for_reply([{"sender_role": "customer", "text": "เอว 34 ค่ะ"}], "ASK_SIZE") == []
 
 # 5. "." dot interest ping on active Ad chat MUST NOT be blocked

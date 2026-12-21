@@ -3,7 +3,7 @@ import re
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
-ADMIN_YIELD_SEC = 0  # Disabled 120s stall: boss order to reply faster than human admin on every new customer message
+ADMIN_YIELD_SEC = 90  # Brief 90s yield when human admin/girlfriend is actively typing mid-chat (prevents collision like Anong/Ro Han/Nicky while still instant on new chats)
 MULTI_COLOR_RE = re.compile(r"XRP70|สี่ส่วน|สีฟ้า.*สีดำ|สีดำ.*สีฟ้า|2\s*สี|สองสี", re.I)
 ANOTHER_COLOR_RE = re.compile(r"(รับเพิ่ม|เอาเพิ่ม|จัดเพิ่ม)?อีกสี")
 FAKE_PHOTO_PROMISE_RE = re.compile(r"(ส่งรูป|ส่งแบบ|ส่งภาพ).{0,20}(ให้ชม|ให้ดู|ในแชท|ให้ใหม่)")
@@ -119,9 +119,23 @@ def guard_bubbles(messages: List[Dict[str, Any]], bubbles: List[str]) -> Tuple[L
         if _FAKE_PHOTO.search(b):
             reasons.append("drop:fake_photo_promise")
             continue
+        # Clean accidental duplicated Thai words ("สวยเนี๊ยบสวยเนี๊ยบ")
+        b = re.sub(r"([\u0E00-\u0E7F]{3,12})\1", r"\1", b).replace("ประณีนิดนึง", "ประมาณกี่นิ้ว")
         if re.sub(r"\s+", "", b) in prev_bot:
             reasons.append("drop:repeat")
             continue
+        # Semantic anti-repeat: if bot/admin ALREADY stated the exact length ("39 นิ้ว" / "40 นิ้ว") or "ทรงกระบอกกลาง" in the last 6 messages and customer didn't ask again, drop!
+        _last_role = (messages or [{}])[-1].get("sender_role") if messages else ""
+        if _last_role in ("bot", "admin"):
+            _recent_page_txt = " ".join((m.get("text") or "") for m in (messages or [])[-6:] if m.get("sender_role") in ("bot", "admin"))
+            _dup_fact = False
+            for _fact_re in (r"(?:ยาว|ความยาว).{0,10}(39|40|34|35)\s*นิ้ว", r"ทรงกระบอกกลาง", r"หน้าร้านที่เซ็นทรัลโคราชมีรุ่น"):
+                if re.search(_fact_re, b) and re.search(_fact_re, _recent_page_txt):
+                    _dup_fact = True
+                    break
+            if _dup_fact:
+                reasons.append("drop:semantic_repeat_followup")
+                continue
         out.append(b)
     if mixed and "drop:mixed_basket_pair_price" in reasons and not out:
         out = ["ขายาวหนึ่งตัวกับขาสั้นหนึ่งตัว ราคารวมตามราคาแต่ละรุ่นเลยนะคะพี่", "เดี๋ยวแอดมินสรุปยอดรวมและโปรพิเศษให้อีกทีค่ะ ส่งฟรี EMS รอบพรุ่งนี้เลย"]

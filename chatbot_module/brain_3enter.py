@@ -11,7 +11,7 @@ from db import find_customer_crm, find_media_for_context, get_settings, list_ad_
 from grill_engine import is_auto_ad_greeting_text
 
 BRAND_KNOWLEDGE = """
-ร้าน Jeans Around (ยีนส์ อะราวด์) — กางเกงยีนส์ กระโปรงยีนส์ งานปักฉลุพรีเมียม และรุ่นเสื้อใส่เข้าชุด (รวมเซ็ตเสื้อ+กางเกง 1,590 บาท):
+ร้าน Jeans Around (ยีนส์ อะราวด์) — กางเกงยีนส์ กระโปรงยีนส์ งานปักฉลุ (หมายเหตุ: ตอนนี้เสื้อหมดสต็อก 100% ห้ามเสนอขายเสื้อหรือเซ็ตเสื้อเด็ดขาด!):
 - จุดเด่น: ผ้ายีนส์ยืดเนื้อนิ่ม ใส่สบาย ไม่อึดอัด พรางหน้าท้องและสะโพก ยืดหยุ่นได้อีก 1-2 นิ้ว
 - สีของสินค้า: กางเกง/กระโปรงแต่ละรุ่นจะมี **สีเดียวตรงตามแบบในรูป** (ห้ามถามลูกค้าว่าชอบสีเข้มหรือสีฟอกสว่าง และห้ามถามจุกจิกหลายคำถามเด็ดขาด)
 - ตารางไซส์จริงหน้าร้าน:
@@ -19,13 +19,13 @@ BRAND_KNOWLEDGE = """
   • L: เอว 28–30 / สะโพก 38–40 นิ้ว
   • XL: เอว 30–32 / สะโพก 40–42 นิ้ว
   • 2XL: เอว 32–34 / สะโพก 42–44 นิ้ว
-  • 3XL: เอว 34–36 / สะโพก 44–46 นิ้ว
+  • 3XL: เอว 34–36 / สะโพก 45–47 นิ้ว
   • 4XL: เอว 38–42 นิ้ว / สะโพก 48–50 นิ้ว (เอว 40, 41, 42 มีของพร้อมส่ง ใส่ 4XL ได้แน่นอน! ห้ามปฏิเสธเอว 42 เด็ดขาด! ปฏิเสธเฉพาะเอว >= 43 นิ้วขึ้นไปเท่านั้น)
-- ราคา & โปรโมชันจริงตามแต่ละโพส (ต้องยึดราคา/รุ่น/ความยาวตามโพสล่าสุดในแชทนั้น 100% ห้ามเอาโปรเมื่อวานหรือโปรโพสอื่นมาปนเด็ดขาด!):
-  • โปรไลฟ์สดวันนี้ (ล่าสุด 28 พ.ย.!): โปรเซนทรัล 1 แถม 1 ราคา 1,999.- เท่านั้น! (แคปรูปในไลฟ์ส่งให้แอดมินได้เลย — ห้ามพูดโปรเก่า 2,300 หรือ 2,400 หรือ 1,590 ในแชทไลฟ์นี้เด็ดขาด!)
+- ราคา & โปรโมชันจริงตามแต่ละโพส (ต้องยึดราคา/รุ่น/ความยาวตามโพสหรือไลฟ์ล่าสุดในแชทนั้น 100% ห้ามเอาโปรเมื่อวานหรือโปรโพสอื่นมาปนเด็ดขาด!):
+  • โปรไลฟ์สด (เฉพาะแชทที่ลูกค้าทักมาจากไลฟ์หรือพิมพ์รหัส CF จากไลฟ์): ยึดราคาและโปรตามที่ระบุในไลฟ์/แชทนั้น 100% (เช่น โปร 1 แถม 1 ราคา 1,999.- หรือราคาในไลฟ์ปัจจุบัน)
   • โพสยีนส์สี่ส่วนปักฉลุ (XRP70 สีฟ้า/สีดำ ยาว 26 นิ้ว): 1,090 บาท | โปร 2 ตัว 2,100 บาท
-  • โพสโปรเคลียร์ไซส์ / ขาสั้น (เช่น AR189): 990 หรือ 1,100 / 1,111 บาท (บางรุ่นมีถึง 6XL) | เสื้อแยก 590 บาท
-  • โพสขายาว (ยาว 39 นิ้ว) / 8 ส่วน (ยาว 35 นิ้ว) / กระโปรงงานปักฉลุ: 1,290 บาท | เซ็ตเสื้อ+กางเกง 1,590 บาท | โปร 2 ตัว 2,400 บาท | 3 ตัวลดพิเศษ 3,400 บาท
+  • โพสโปรเคลียร์ไซส์ / ขาสั้น (เช่น AR189): 990 หรือ 1,100 / 1,111 บาท (บางรุ่นมีถึง 6XL)
+  • โพสขายาว (ยาว 39 นิ้ว) / 8 ส่วน (ยาว 35 นิ้ว) / กระโปรงงานปักฉลุ (ยาว 34–35 นิ้ว): 1,290 บาท | โปร 2 ตัว 2,400 บาท | 3 ตัวลดพิเศษ 3,400 บาท (ห้ามเสนอเซ็ตเสื้อ 1,590 เพราะเสื้อหมด!)
 - การชำระเงิน & จัดส่ง:
   • ส่งฟรี EMS ทั่วไทย + มีบริการเก็บเงินปลายทาง (COD) ไม่บวกเพิ่ม แกะเช็คของก่อนได้
   • ช่องทางโอนเงินของร้าน (มีบัญชีเดียวเท่านั้น! ห้ามแต่งเลขบัญชีหรือธนาคารอื่นเช่น กสิกร / 123-4-56789-0 เด็ดขาด!): 📍ช่องทางการโอนเงิน 💙กรุงไทย 752-0-608832 ชื่อบัญชี สุพัตรา จันทร์ดัด โอนแล้วแจ้งสลิปได้เลยค่ะ
@@ -1200,30 +1200,20 @@ def pick_images_for_reply(
     is_followup: bool = False,
     followup_stage: int = 0,
 ) -> List[str]:
-    """VERIFIED CURATED PHOTO CATALOG (0% wrong-SKU risk):
-    Uses ONLY visually verified permanent Meta attachment_ids in CURATED_ATTACHMENTS when customer explicitly asks."""
+    """STRICT BRANCH-ONLY PHOTO LOCK (ZERO product / ZERO size-chart photo risk):
+    NEVER send ANY image except verified branch storefront photos (KKC/KORAT/UDN) when customer explicitly asks for branch location."""
     if is_followup or not messages:
         return []
     last_c = next(((m.get("text") or "").strip().lower() for m in reversed(messages) if m.get("sender_role") == "customer"), "")
     already_sent_bot_img = any(
         m.get("sender_role") == "bot" and "[BOT_SENT_IMAGE]" in (m.get("text") or "")
-        for m in messages[-6:]
+        for m in messages[-8:]
     )
-    already_sent_chart = any(
-        m.get("sender_role") in ("admin", "bot") and ("ตารางไซส์ M" in (m.get("text") or "") or "[BOT_SENT_IMAGE]" in (m.get("text") or ""))
-        for m in messages[-4:]
-    )
-    # 1) Size chart (always priority when asked)
-    if "SIZE_CHART" in CURATED_ATTACHMENTS and re.search(r"(ตารางไซ|ตารางขนาด|ขอตาราง|ดูตาราง|ขอดูไซ|ขอดูขนาด)", last_c):
-        if not already_sent_chart:
-            return [f"attachment_id:{CURATED_ATTACHMENTS['SIZE_CHART']}"]
-        return []
     if already_sent_bot_img:
         return []
-    # 2) Storefront landmark photo for explicit branch location questions (100% accurate per branch!)
-    if branch in BRANCH_IMAGES and re.search(r"(หน้าร้าน|อยู่ตรงไหน|อยู่ติด|ติดอะไร|โซนไหน|ชั้นไหน|ขอดูร้าน)", last_c):
+    # ONLY branch storefront landmark photos for explicit branch location questions (KKC / KORAT / UDN)
+    if branch in BRANCH_IMAGES and re.search(r"(หน้าร้าน|อยู่ตรงไหน|อยู่ติด|ติดอะไร|โซนไหน|ชั้นไหน|ขอดูร้าน|พิกัด|แผนที่)", last_c):
         return [BRANCH_IMAGES[branch][0]]
-    # 3) NEVER auto-send product SKU photos (prevents wrong-model photo mistakes until verified SKU Photo Catalog is built!)
     return []
 
 
@@ -1638,9 +1628,12 @@ def generate_3enter_reply(
             ]
             _fu_angle = _fu_angles[min(max(int(followup_stage or 0), 0), len(_fu_angles) - 1)]
             mode_desc = (
-                f"STRATEGIC FOLLOW-UP (รอบที่ {followup_stage + 1}/8 — {_fu_angle}): ห้ามซ้ำประโยคเดิมเด็ดขาด! ใช้มุมกลยุทธ์รอบนี้แยกตามบริบทแชทจริงของลูกค้าเพื่อเร่งปิดออเดอร์ (ถ้าลูกค้าเคยทัก สนใจ/อยากได้/ปลายทาง/โอน/เลือกไซส์/บอกเอว -> ปิดให้จบใน 3 Enter!)"
+                f"STRATEGIC FOLLOW-UP (รอบที่ {followup_stage + 1}/8 — {_fu_angle}): "
+                "กฎเหล็ก Follow-up: (1) ห้ามตอบคำถามเดิมของลูกค้าซ้ำถ้าแอดมินหรือบอทตอบไปแล้วในประวัติแชท (เช่น ตอบความยาว 39 นิ้ว / ทรงกระบอกกลาง / หน้าร้านโคราช ไปแล้ว ห้ามพูดซ้ำอีกเด็ดขาด!) "
+                "(2) ห้ามขึ้นต้นว่า 'ยินดีเลยค่า' หรือตอบเหมือนลูกค้าเพิ่งพิมพ์มา ทั้งที่ลูกค้าเงียบอยู่! "
+                "(3) ใช้มุมกลยุทธ์รอบนี้เปลี่ยนคำพูดใหม่ไม่ซ้ำเดิม + อัพเซลกางเกง/กระโปรง 2 ตัว (ห้ามเสื้อ!) + ปิดการขายตามบริบทจริง (ถ้าเป็นลูกค้าเก่ามีที่อยู่เดิมให้ปิด 'ส่งที่อยู่เดิมแบบโอนหรือปลายทางเหมือนเดิมเลยนะคะ' ทันที!)"
                 if is_followup
-                else f"INSTANT MASTER CLOSER (ตอบทันทีแบบเก่งกว่าคน — Intent: {intent}): ห้ามตอบแบบถามคำตอบคำ! ตอบคำถามลูกค้าให้ตรงจุดใน Enter 1 + ปลดล็อก/ขยี้ความคุ้มใน Enter 2 + ปิดการขายแบบ Assumptive/A-B Choice ใน Enter 3!"
+                else f"INSTANT MASTER CLOSER (ตอบทันทีแบบเก่งกว่าคน — Intent: {intent}): ห้ามตอบแบบถามคำตอบคำ! ตอบคำถามลูกค้าให้ตรงจุดใน Enter 1 + ปลดล็อก/อัพเซลกางเกง 2 ตัวใน Enter 2 (ห้ามเสื้อ!) + ปิดการขายแบบ Assumptive/A-B Choice ใน Enter 3 (ถ้าลูกค้าเก่ามีประวัติซื้อ/ที่อยู่ข้างบน ให้ปิดที่อยู่เดิมทันที ห้ามถามที่อยู่ใหม่!)"
             )
             branch_already_sent = (
                 already_covered.get("sent_branch_kkc")
@@ -1807,11 +1800,14 @@ def generate_3enter_reply(
                                 .replace("เกรดพรีเมียม", "งานสวยเนี๊ยบ")
                                 .replace("พรีเมียมมาก", "สวยเนี๊ยบมาก")
                                 .replace("พรีเมียม", "สวยเนี๊ยบ")
+                                .replace("สวยเนี๊ยบสวยเนี๊ยบ", "สวยเนี๊ยบ")
+                                .replace("ประณีนิดนึง", "ประมาณกี่นิ้ว")
                                 .replace("ลดกระหน่ำ", "ราคาพิเศษ")
                                 .replace("เซลล์กระหน่ำ", "ราคาพิเศษ")
                                 .replace("ลดจุกๆ", "ราคาคุ้มมาก")
                                 .replace("แจ้งความประสงค์ได้เลยค่ะ", "แจ้งไซส์หรือแบบที่สนใจได้เลยนะคะ")
                             )
+                            b_line = re.sub(r"([\u0E00-\u0E7F]{3,12})\1", r"\1", b_line)
                             if re.search(r"(ยอดโอน|ยอดรวม|ยอดทั้งหมด|รวมทั้งหมด|รวมเป็น|ยอดชำระ)", b_line):
                                 quoted_nums = [re.sub(r",", "", n) for n in re.findall(r"\b\d{1,2},?\d{3}\b", b_line)]
                                 if quoted_nums and not all(qn in admin_nums for qn in quoted_nums):
@@ -1859,6 +1855,10 @@ def generate_3enter_reply(
                         is_per_min = ("PerMinute" in err_s) or ("input_token_count" in err_s)
                         cooldown_sec = 35 if is_per_min else 900
                         _m429[(k_idx, cand_model)] = time.time() + cooldown_sec
+                        continue
+                    if "404" in err_s or "NOT_FOUND" in err_s:
+                        # Model permanently unavailable on this key -> skip for 24h so we never waste latency!
+                        _m429[(k_idx, cand_model)] = time.time() + 86400
                         continue
                     if "503" in err_s or "UNAVAILABLE" in err_s or "timed out" in err_s.lower() or "timeout" in err_s.lower():
                         # Model-wide 503 spike on Google -> cool down ALL keys for this model for 60s so it jumps straight to fast fallback in 0.01s!
