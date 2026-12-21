@@ -581,12 +581,27 @@ def grill_conversation(
         "",
         " ".join((m.get("text") or "") for m in active_cust_msgs[-2:]),
     )
+    has_not_received = bool(
+        re.search(
+            r"(?:ยัง)?ไม่ได้รับ|ยังไม่ถึง|ยังไม่ส่ง|ไม่ถึง|ช้าจัง|รอนาน|ส่งหรือยัง|ส่งรึยัง|ถึงไหนแล้ว|ตามพัสดุ|ของยังไม่มา|พัสดุยังไม่",
+            last_cust_text,
+        )
+    )
+    if has_not_received and not is_followup:
+        return {
+            "decision": "SEND",
+            "escalate_admin": True,
+            "reason": "Customer reports parcel NOT yet received / shipping delay -> Send urgent tracking ack & escalate to admin (NEVER thank for delivery!)",
+            "branch": branch,
+            "intent": "SHIPPING_TRACKING",
+            "already_covered": covered,
+        }
     has_negative_stop = bool(re.search(r"ไม่เอา|ไม่รับ|อย่าทัก|ไม่ต้องทัก|รำคาญ|ยกเลิก|คืนเงิน", last_cust_text))
     has_new_product_q = any(
         q in last_cust_text
         for q in ["ราคา", "เท่าไหร่", "เท่าไร", "กี่บาท", "กระโปรง", "ขาสั้น", "ขาม้า", "ทรง", "แบบอื่น", "สูง", "โปร", "2 ตัว", "รุ่นอื่น", "สั่งเพิ่ม", "ตัวใหม่", "อีกตัว", "มีสี", "ขอดู"]
     )
-    if not has_negative_stop and not has_new_product_q:
+    if not has_negative_stop and not has_new_product_q and not has_not_received:
         if any(re.search(pat, last_cust_text, re.IGNORECASE) for pat in DELIVERY_THANKS_PATTERNS):
             if is_followup:
                 return {
