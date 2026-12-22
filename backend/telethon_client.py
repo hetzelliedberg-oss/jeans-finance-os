@@ -169,6 +169,9 @@ class TelethonManager:
                 me = await self.client.get_me()
                 try:
                     self._register_listener()
+                    if not getattr(self, "_sync_loop_started", False):
+                        self._sync_loop_started = True
+                        asyncio.create_task(self._auto_sync_loop())
                 except Exception:
                     pass
 
