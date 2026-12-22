@@ -63,7 +63,12 @@ class TelegramBotWorker:
                 for update in data.get("result", []):
                     self.last_update_id = max(self.last_update_id, update.get("update_id", 0))
 
-                    msg = update.get("message") or update.get("channel_post")
+                    msg = (
+                        update.get("message")
+                        or update.get("edited_message")
+                        or update.get("channel_post")
+                        or update.get("edited_channel_post")
+                    )
                     if not msg:
                         continue
 
