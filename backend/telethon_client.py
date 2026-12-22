@@ -623,6 +623,99 @@ class TelethonManager:
         except Exception as ex:
             print(f"[Telethon Backfill] Global error: {ex}", flush=True)
 
+    async def _archive_online_2024_2025_once(self):
+        """One-shot safe archive of 2024-10-01..2025-12-31 Telegram Online orders into isolated tg_archive_2024_2025 table (never touches orders table)."""
+        try:
+            conn = get_db_connection()
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS tg_archive_2024_2025 (
+                    msg_id INTEGER PRIMARY KEY,
+                    order_date TEXT,
+                    phone TEXT,
+                    cname TEXT,
+                    pay TEXT,
+                    amt INTEGER DEFAULT 0,
+                    cod INTEGER DEFAULT 0,
+                    trf INTEGER DEFAULT 0,
+                    raw TEXT
+                )
+                """
+            )
+            existing_cnt = conn.execute("SELECT COUNT(*) FROM tg_archive_2024_2025").fetchone()[0]
+            conn.close()
+            if existing_cnt >= 100:
+                return
+
+            from backend.parser import extract_payment_and_amount
+            from backend.telegram_cloud_backup import backup_db_to_telegram
+
+            settings = get_settings()
+            chat_id_raw = str(settings.get("TELEGRAM_ONLINE_CHAT_ID") or "-4242902075").strip()
+            chat_id = int(chat_id_raw) if chat_id_raw.lstrip("-").isdigit() else -4242902075
+            bkk = timezone(timedelta(hours=7))
+            cutoff_start = datetime(2024, 10, 1, 0, 0, 0, tzinfo=bkk)
+            cutoff_end = datetime(2026, 1, 1, 0, 0, 0, tzinfo=bkk)
+
+            print(f"[TG Archive 2024-2025] Starting one-shot archive for {chat_id} ({cutoff_start.date()}..{cutoff_end.date()})...", flush=True)
+            batch = []
+            saved = 0
+            scanned = 0
+            async for msg in self.client.iter_messages(chat_id, offset_date=cutoff_end):
+                if not msg.date:
+                    continue
+                dt_bkk = msg.date.astimezone(bkk)
+                if dt_bkk < cutoff_start:
+                    break
+                scanned += 1
+                txt = (msg.text or "").strip()
+                if not txt or len(txt) < 15:
+                    continue
+                if any(sk in txt for sk in ("ยอดรวมทั้งวัน", "สรุปยอดวัน", "รายงานยอด", "สต็อกคงเหลือ")):
+                    continue
+                phone = ""
+                for c in re.findall(r"0[689]\d[\-\s]?\d{3}[\-\s]?\d{4}|0[689]\d{8}", txt):
+                    dig = re.sub(r"\D", "", c)
+                    if len(dig) == 10:
+                        phone = dig
+                        break
+                if not phone and not re.search(r"(สรุปออเดอร์|ที่อยู่|ผู้รับ|ปลายทาง|โอน\s*[:：]?\s*\d)", txt):
+                    continue
+                p = extract_payment_and_amount(txt)
+                cod = int(round(float(p.get("cod_amount") or 0)))
+                trf = int(round(float(p.get("transfer_amount") or 0)))
+                tot = int(round(float(p.get("total_sales") or (cod + trf) or 0)))
+                if tot <= 0:
+                    continue
+                pay = "ปลายทาง" if (cod > 0 and trf == 0) else ("โอน" if (trf > 0 and cod == 0) else (p.get("payment_method") or ""))
+                m_nm = re.search(r"(?:ชื่อ|ผู้รับ)\s*[:：]?\s*([^\n]+)", txt)
+                cname = re.split(r"(?:ที่อยู่|โทร|เบอร์|0[689]\d)", m_nm.group(1).strip())[0].strip()[:60] if m_nm else ""
+                batch.append((msg.id, dt_bkk.strftime("%Y-%m-%d"), phone, cname, pay, tot, cod, trf, txt.replace("\n", " ")[:180]))
+                if len(batch) >= 500:
+                    c2 = get_db_connection()
+                    c2.executemany(
+                        "INSERT OR IGNORE INTO tg_archive_2024_2025 (msg_id, order_date, phone, cname, pay, amt, cod, trf, raw) VALUES (?,?,?,?,?,?,?,?,?)",
+                        batch,
+                    )
+                    c2.commit()
+                    c2.close()
+                    saved += len(batch)
+                    batch.clear()
+                    print(f"[TG Archive 2024-2025] scanned={scanned} saved={saved} at={dt_bkk.date()}", flush=True)
+            if batch:
+                c2 = get_db_connection()
+                c2.executemany(
+                    "INSERT OR IGNORE INTO tg_archive_2024_2025 (msg_id, order_date, phone, cname, pay, amt, cod, trf, raw) VALUES (?,?,?,?,?,?,?,?,?)",
+                    batch,
+                )
+                c2.commit()
+                c2.close()
+                saved += len(batch)
+            print(f"[TG Archive 2024-2025] ✅ DONE! scanned={scanned} saved={saved} orders. Uploading DB backup...", flush=True)
+            await asyncio.to_thread(backup_db_to_telegram, True)
+        except Exception as ex:
+            print(f"[TG Archive 2024-2025] Error: {ex}", flush=True)
+
     async def _auto_sync_loop(self):
         """Periodic auto-audit reconciliation (5m daytime / 15m after 20:00; live orders still arrive in 0.1s via event listener)."""
         print("[Telethon] 🔄 Auto-Audit Heartbeat active (5m peak / 15m quiet)", flush=True)
@@ -636,6 +729,7 @@ class TelethonManager:
                     if not did_startup_backfill:
                         did_startup_backfill = True
                         await self._startup_backfill(days_back=10)
+                        await self._archive_online_2024_2025_once()
                     await self._run_daily_audit()
             except Exception as ex:
                 pass
