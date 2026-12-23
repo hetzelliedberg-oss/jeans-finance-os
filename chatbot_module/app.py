@@ -63,7 +63,9 @@ from order_closer import (
     cancel_order_draft,
     close_and_record_order,
     extract_order_from_chat,
+    extract_order_from_image_or_text,
     send_order_draft_to_office,
+    send_order_summary_to_customer_chat,
     update_order_and_reconfirm,
 )
 from telegram_notifier import notify_admins_boss_mode, send_telegram_handoff
@@ -1685,8 +1687,36 @@ async def api_approve_order_draft(order_id: int, request: Request):
     body = await request.json() if (await request.body()) else {}
     admin_name = (body.get("admin_name") or "miw").strip()
     approved_by = (body.get("approved_by") or admin_name or "web-admin").strip()
-    res = await asyncio.to_thread(approve_order_draft, order_id, admin_name, approved_by, body)
+    also_chat = bool(body.get("also_send_customer_chat", False))
+    res = await asyncio.to_thread(approve_order_draft, order_id, admin_name, approved_by, body, also_chat)
     return res
+
+
+@app.post("/api/orders/draft/{order_id}/send-chat")
+async def api_send_draft_to_customer_chat(order_id: int, request: Request):
+    body = await request.json() if (await request.body()) else {}
+    res = await asyncio.to_thread(send_order_summary_to_customer_chat, order_id, body)
+    return res
+
+
+@app.post("/api/orders/draft-from-upload")
+async def api_create_draft_from_upload(request: Request):
+    """Extract a complete shop order template from an uploaded/pasted screenshot (IG DM, address photo, transfer slip) or raw text."""
+    body = await request.json()
+    image_b64 = body.get("image_b64") or ""
+    mime_type = body.get("mime_type") or "image/jpeg"
+    raw_text = body.get("raw_text") or ""
+    channel = (body.get("channel") or "IG").upper()
+    if not image_b64 and not raw_text.strip():
+        raise HTTPException(status_code=400, detail="กรุณาแนบรูปภาพหรือวางข้อความก่อนครับ")
+    order = await asyncio.to_thread(extract_order_from_image_or_text, image_b64, mime_type, raw_text, channel)
+    order["draft_status"] = "DRAFT"
+    order["telegram_sent"] = False
+    oid = save_order(order)
+    order["id"] = oid
+    if body.get("push_office"):
+        await asyncio.to_thread(send_order_draft_to_office, order)
+    return {"ok": True, "order_id": oid, "order": order}
 
 
 @app.post("/api/orders/draft/{order_id}/cancel")
@@ -1783,7 +1813,8 @@ async def api_scan_ready_order_drafts(limit: int = 50, push_office: bool = False
             odt = parse_iso_dt(latest_o.get("created_at") or "")
             if odt and (datetime.now(timezone.utc) - odt).total_seconds() < 43200:
                 continue
-        order = await asyncio.to_thread(extract_order_from_chat, psid, cname, msgs, "ONLINE", "")
+        conv_meta = get_conversation(psid) or {}
+        order = await asyncio.to_thread(extract_order_from_chat, psid, cname, msgs, conv_meta.get("branch") or "ONLINE", conv_meta.get("ad_name") or "")
         order["draft_status"] = "DRAFT"
         order["telegram_sent"] = False
         oid = save_order(order)
@@ -1838,13 +1869,15 @@ async def telegram_bot_webhook(request: Request):
     bot_token = os.getenv("TELEGRAM_BOT_TOKEN", "")
 
     toast_text = "ดำเนินการเรียบร้อย"
-    if data.startswith("approve_draft:"):
+    if data.startswith("approve_both:") or data.startswith("approve_draft:"):
+        also_chat = data.startswith("approve_both:")
         parts = data.split(":")
         oid = int(parts[1]) if len(parts) > 1 and parts[1].isdigit() else 0
         adm = parts[2] if len(parts) > 2 else "miw"
-        res = await asyncio.to_thread(approve_order_draft, oid, adm, who, None)
+        res = await asyncio.to_thread(approve_order_draft, oid, adm, who, None, also_chat)
         if res.get("ok"):
-            toast_text = f"✅ ส่งเข้า jeans around 2 แล้ว! (บิล #{res.get('bill_no')})"
+            chat_tag = " + ยิงแชทลูกค้าแล้ว" if res.get("customer_chat_sent") else ""
+            toast_text = f"✅ ส่งเข้า jeans around 2 แล้ว{chat_tag}! (บิล #{res.get('bill_no')})"
         else:
             toast_text = f"⚠️ {res.get('error', 'ไม่สามารถส่งได้')}"
     elif data.startswith("cancel_draft:"):

@@ -7,11 +7,11 @@
 <style>
   :root {
     --bg: #0f172a; --card: #1e293b; --border: #334155; --text: #f8fafc; --muted: #94a3b8;
-    --green: #10b981; --green-d: #059669; --blue: #3b82f6; --amber: #f59e0b; --red: #ef4444;
+    --green: #10b981; --blue: #3b82f6; --indigo: #6366f1; --amber: #f59e0b; --red: #ef4444; --teal: #14b8a6;
   }
   * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
-  body { margin: 0; background: var(--bg); color: var(--text); padding: 12px; padding-bottom: 48px; }
-  .wrap { max-width: 680px; margin: 0 auto; }
+  body { margin: 0; background: var(--bg); color: var(--text); padding: 12px; padding-bottom: 56px; }
+  .wrap { max-width: 700px; margin: 0 auto; }
   .topbar { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 12px; flex-wrap: wrap; }
   .title { font-size: 18px; font-weight: 700; display: flex; align-items: center; gap: 6px; }
   .badge { font-size: 12px; padding: 3px 9px; border-radius: 999px; font-weight: 700; }
@@ -25,13 +25,13 @@
     border-radius: 10px; padding: 10px 12px; font-size: 15px; outline: none;
   }
   input:focus, textarea:focus { border-color: var(--blue); }
-  textarea { min-height: 70px; resize: vertical; }
+  textarea { min-height: 68px; resize: vertical; }
   .row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
   .field { margin-bottom: 10px; }
   .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
   .chip {
     background: #0b1220; color: #cbd5e1; border: 1px solid var(--border); border-radius: 999px;
-    padding: 6px 12px; font-size: 13px; font-weight: 600; cursor: pointer;
+    padding: 5px 11px; font-size: 12.5px; font-weight: 600; cursor: pointer;
   }
   .chip.active { background: var(--blue); color: #fff; border-color: var(--blue); }
   .chip.amber.active { background: var(--amber); color: #0f172a; border-color: var(--amber); }
@@ -41,20 +41,27 @@
     white-space: pre-wrap; line-height: 1.5; color: #e2e8f0;
   }
   .btn {
-    width: 100%; border: none; border-radius: 12px; padding: 14px; font-size: 16px;
+    width: 100%; border: none; border-radius: 12px; padding: 13px; font-size: 15px;
     font-weight: 700; cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 8px;
   }
   .btn:disabled { opacity: 0.55; cursor: not-allowed; }
   .btn-approve { background: var(--green); color: #052e16; }
-  .btn-approve:hover:not(:disabled) { background: #34d399; }
+  .btn-chat { background: var(--indigo); color: #fff; }
+  .btn-tg { background: var(--teal); color: #042f2e; }
   .btn-copy { background: var(--blue); color: #fff; }
   .btn-cancel { background: transparent; color: #f87171; border: 1px solid #ef444466; padding: 10px; font-size: 14px; }
   .btn-sm { width: auto; padding: 7px 12px; font-size: 13px; border-radius: 10px; background: #334155; color: #fff; }
   .actions { display: grid; gap: 8px; margin-top: 10px; }
+  .dropzone {
+    border: 2px dashed #475569; border-radius: 12px; padding: 14px; text-align: center;
+    background: #0b1220; cursor: pointer; margin-bottom: 10px;
+  }
+  .dropzone:hover { border-color: var(--green); }
   .toast {
     position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%);
     background: #10b981; color: #052e16; padding: 10px 18px; border-radius: 999px;
     font-weight: 700; font-size: 14px; display: none; z-index: 99; box-shadow: 0 8px 24px #0008;
+    max-width: 92vw; text-align: center;
   }
   .draft-item {
     display: flex; justify-content: space-between; align-items: center; gap: 10px;
@@ -68,18 +75,36 @@
 <body>
 <div class="wrap">
   <div class="topbar">
-    <div class="title">🧾 ร่างออเดอร์ 5 วิ <span id="statusBadge" class="badge badge-draft">LOADING</span></div>
+    <div class="title">🧾 ร่างออเดอร์ 5 วิ <span id="statusBadge" class="badge badge-draft">QUEUE</span></div>
     <div style="display:flex;gap:6px;">
       <button class="btn btn-sm" onclick="showQueue()">📋 คิวบิลร่าง</button>
-      <a class="btn btn-sm" style="text-decoration:none;" href="/chatbot/mobile">📱 แชท</a>
+      <a class="btn btn-sm" style="text-decoration:none;" href="/chatbot/mobile">📱 Command</a>
     </div>
+  </div>
+
+  <!-- IG / PHOTO / SLIP INSTANT AI EXTRACTOR -->
+  <div id="igCard" class="card" style="border-color:#6366f188;">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;flex-wrap:wrap;gap:6px;">
+      <b>📸 แกะบิลจากรูป IG / สลิป / ที่อยู่ (3 วิ)</b>
+      <div class="chips" style="margin:0;">
+        <button type="button" class="chip active" id="upChIG" onclick="setUploadCh('IG')">📸 IG</button>
+        <button type="button" class="chip" id="upChFB" onclick="setUploadCh('ONLINE')">📘 FB</button>
+      </div>
+    </div>
+    <div class="dropzone" onclick="document.getElementById('fileInput').click()">
+      <input id="fileInput" type="file" accept="image/*" style="display:none;" onchange="handleFilePick(this.files[0])" />
+      <div id="dropLabel">📷 จิ้มเลือกรูปแคปแชท IG / สลิป / ที่อยู่ (หรือกด <b>Ctrl+V / Cmd+V</b> วางรูปได้เลย!)</div>
+      <img id="imgPreview" style="display:none;max-height:150px;margin:8px auto 0;border-radius:8px;" />
+    </div>
+    <textarea id="rawPaste" placeholder="หรือวางข้อความดิบจาก IG / แชทลูกค้าตรงนี้ (ใส่พร้อมรูปก็ได้)..." style="min-height:54px;margin-bottom:8px;"></textarea>
+    <button id="btnExtract" class="btn btn-chat" onclick="extractFromUpload()">✨ AI แกะเป็นเทมเพลตร้านทันที (3 วิ)</button>
   </div>
 
   <div id="queueView" class="card" style="display:none;">
     <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;gap:6px;flex-wrap:wrap;">
-      <b>คิวบิลร่างล่าสุด (คลิกเพื่อตรวจ/ส่ง)</b>
+      <b>คิวบิลร่างล่าสุด (คลิกเพื่อตรวจ/ยิงแชท/ส่ง TG)</b>
       <div style="display:flex;gap:6px;">
-        <button id="btnScanReady" class="btn btn-sm" style="background:#10b981;color:#052e16;" onclick="scanReadyChats()">🔍 สแกนแชทที่ส่งที่อยู่แล้ว</button>
+        <button id="btnScanReady" class="btn btn-sm" style="background:#10b981;color:#052e16;" onclick="scanReadyChats()">🔍 สแกนแชท FB ที่ส่งที่อยู่แล้ว</button>
         <button class="btn btn-sm" onclick="loadQueue()">🔄 รีเฟรช</button>
       </div>
     </div>
@@ -95,16 +120,34 @@
         </div>
         <div class="field">
           <label class="label">ยอดเงิน (บาท)</label>
-          <input id="fAmount" type="number" placeholder="1290" oninput="renderPreview()" />
+          <input id="fAmount" type="number" placeholder="999" oninput="renderPreview()" />
         </div>
       </div>
 
       <div class="field">
-        <label class="label">วิธีชำระเงิน & ราคาด่วน</label>
+        <label class="label">จิ้มรุ่น + ไซส์ด่วน (0.5 วิ)</label>
+        <div class="chips">
+          <button type="button" class="chip" onclick="setSku('XRP66')">XRP66</button>
+          <button type="button" class="chip" onclick="setSku('XRP70')">XRP70</button>
+          <button type="button" class="chip" onclick="setSku('XRP56')">XRP56</button>
+          <button type="button" class="chip" onclick="setSku('XRP53')">XRP53</button>
+          <button type="button" class="chip" onclick="setSku('AR37')">AR37</button>
+          <button type="button" class="chip" onclick="setSize('M')">M</button>
+          <button type="button" class="chip" onclick="setSize('L')">L</button>
+          <button type="button" class="chip" onclick="setSize('XL')">XL</button>
+          <button type="button" class="chip" onclick="setSize('2XL')">2XL</button>
+          <button type="button" class="chip" onclick="setSize('3XL')">3XL</button>
+          <button type="button" class="chip" onclick="setSize('4XL')">4XL</button>
+        </div>
+      </div>
+
+      <div class="field">
+        <label class="label">วิธีชำระเงิน / ช่องทาง / ราคาด่วน</label>
         <div class="chips" id="pmChips">
-          <button type="button" class="chip" data-pm="ปลายทาง" onclick="setPM('ปลายทาง')">📦 ปลายทาง (COD)</button>
+          <button type="button" class="chip" data-pm="ปลายทาง" onclick="setPM('ปลายทาง')">📦 ปลายทาง</button>
           <button type="button" class="chip" data-pm="โอน" onclick="setPM('โอน')">💸 โอน</button>
           <button type="button" class="chip amber" id="retChip" onclick="toggleReturning()">🌟 ลูกค้าเก่า**</button>
+          <button type="button" class="chip" id="chChip" onclick="toggleChannel()">📘 เพจ FB</button>
         </div>
         <div class="chips">
           <button type="button" class="chip" onclick="setAmt(999)">999</button>
@@ -139,7 +182,7 @@
           <input id="fZip" maxlength="5" placeholder="เช่น 70110" oninput="renderPreview()" />
         </div>
         <div class="field">
-          <label class="label">ชื่อ Facebook</label>
+          <label class="label">ชื่อ Facebook / IG</label>
           <input id="fFb" oninput="renderPreview()" />
         </div>
       </div>
@@ -163,11 +206,13 @@
     </div>
 
     <div class="card">
-      <label class="label">ตัวอย่างก้อนออเดอร์ที่จะส่งเข้า Telegram (jeans around 2)</label>
+      <label class="label">ตัวอย่างก้อนออเดอร์ (ตรงเทมเพลต jeans around 2 เป๊ะ 100%)</label>
       <div id="previewBox" class="preview"></div>
       <div class="actions">
-        <button id="btnApprove" class="btn btn-approve" onclick="approveOrder()">🚀 อนุมัติ → ส่งเข้า jeans around 2 ทันที</button>
-        <button class="btn btn-copy" onclick="copyBlock()">📋 Copy ก้อนออเดอร์ (วางแชทลูกค้า)</button>
+        <button id="btnApproveBoth" class="btn btn-approve" onclick="approveOrder(true)">🚀 ส่งเข้า Telegram + ยิงสรุปเข้าแชทลูกค้าเลย!</button>
+        <button id="btnSendChatOnly" class="btn btn-chat" onclick="sendCustomerChatOnly()">💬 ยิงสรุปเข้าแชทลูกค้าอย่างเดียว</button>
+        <button id="btnApproveTgOnly" class="btn btn-tg" onclick="approveOrder(false)">📨 ส่งเข้า Telegram (jeans around 2) อย่างเดียว</button>
+        <button class="btn btn-copy" onclick="copyBlock()">📋 Copy ก้อนออเดอร์ (วางใน IG / แชท)</button>
         <button id="btnCancel" class="btn btn-cancel" onclick="cancelOrder()">❌ ยกเลิกบิลร่างนี้</button>
       </div>
     </div>
@@ -178,8 +223,13 @@
 <script>
 const BASE = location.pathname.startsWith('/chatbot') ? '/chatbot' : '';
 let currentId = null;
+let currentPsid = '';
 let paymentMethod = 'ปลายทาง';
 let isReturning = false;
+let currentBranch = 'ONLINE';
+let uploadCh = 'IG';
+let pickedB64 = '';
+let pickedMime = 'image/jpeg';
 
 function toast(msg, isErr=false) {
   const el = document.getElementById('toast');
@@ -187,9 +237,84 @@ function toast(msg, isErr=false) {
   el.style.background = isErr ? '#ef4444' : '#10b981';
   el.style.color = isErr ? '#fff' : '#052e16';
   el.style.display = 'block';
-  setTimeout(() => el.style.display = 'none', 2800);
+  setTimeout(() => el.style.display = 'none', 3200);
 }
 
+function setUploadCh(ch) {
+  uploadCh = ch;
+  document.getElementById('upChIG').classList.toggle('active', ch === 'IG');
+  document.getElementById('upChFB').classList.toggle('active', ch !== 'IG');
+}
+
+function handleFilePick(file) {
+  if (!file) return;
+  pickedMime = file.type || 'image/jpeg';
+  const reader = new FileReader();
+  reader.onload = () => {
+    pickedB64 = reader.result;
+    const img = document.getElementById('imgPreview');
+    img.src = pickedB64;
+    img.style.display = 'block';
+    document.getElementById('dropLabel').textContent = '✅ แนบรูปแล้ว (' + file.name + ') — กดปุ่มแกะบิลด้านล่างได้เลย!';
+  };
+  reader.readAsDataURL(file);
+}
+
+window.addEventListener('paste', (e) => {
+  const items = (e.clipboardData || {}).items || [];
+  for (const it of items) {
+    if (it.type && it.type.startsWith('image/')) {
+      handleFilePick(it.getAsFile());
+      toast('📸 วางรูปจากคลิปบอร์ดแล้ว! กดปุ่มแกะบิลได้เลย');
+      break;
+    }
+  }
+});
+
+async function extractFromUpload() {
+  const rawText = document.getElementById('rawPaste').value.trim();
+  if (!pickedB64 && !rawText) { toast('กรุณาแนบรูป หรือวางข้อความก่อนครับ', true); return; }
+  const btn = document.getElementById('btnExtract');
+  btn.disabled = true;
+  btn.textContent = '⏳ AI กำลังอ่านรูป/ข้อความ...';
+  try {
+    const r = await fetch(`${BASE}/api/orders/draft-from-upload`, {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({ image_b64: pickedB64, mime_type: pickedMime, raw_text: rawText, channel: uploadCh })
+    });
+    const j = await r.json();
+    if (j.ok && j.order_id) {
+      pickedB64 = '';
+      document.getElementById('imgPreview').style.display = 'none';
+      document.getElementById('rawPaste').value = '';
+      document.getElementById('dropLabel').innerHTML = '📷 จิ้มเลือกรูปแคปแชท IG / สลิป / ที่อยู่ (หรือกด <b>Ctrl+V / Cmd+V</b> วางรูปได้เลย!)';
+      toast('✅ แกะบิลสำเร็จ! ตรวจ 5 วิแล้วกดส่งได้เลย');
+      history.pushState({}, '', `${BASE}/draft/${j.order_id}`);
+      await loadDraft(j.order_id);
+    } else {
+      toast('❌ แกะบิลไม่สำเร็จ', true);
+    }
+  } catch (e) {
+    toast('❌ เกิดข้อผิดพลาดในการเชื่อมต่อ', true);
+  }
+  btn.disabled = false;
+  btn.textContent = '✨ AI แกะเป็นเทมเพลตร้านทันที (3 วิ)';
+}
+
+function setSku(sku) {
+  const cur = document.getElementById('fItems').value.trim();
+  const parts = cur.split('/');
+  const sz = parts.length > 1 ? parts[parts.length - 1] : '';
+  document.getElementById('fItems').value = sz ? `${sku}/${sz}` : sku;
+  renderPreview();
+}
+function setSize(sz) {
+  const cur = document.getElementById('fItems').value.trim();
+  const parts = cur.split('/');
+  const sku = parts[0] || 'XRP66';
+  document.getElementById('fItems').value = `${sku}/${sz}`;
+  renderPreview();
+}
 function setPM(pm) {
   paymentMethod = pm;
   document.querySelectorAll('#pmChips [data-pm]').forEach(b => b.classList.toggle('active', b.dataset.pm === pm));
@@ -200,28 +325,49 @@ function toggleReturning() {
   document.getElementById('retChip').classList.toggle('active', isReturning);
   renderPreview();
 }
+function toggleChannel() {
+  currentBranch = currentBranch === 'IG' ? 'ONLINE' : 'IG';
+  updateChannelChip();
+  renderPreview();
+}
+function updateChannelChip() {
+  const el = document.getElementById('chChip');
+  el.textContent = currentBranch === 'IG' ? '📸 IG' : '📘 เพจ FB';
+  el.classList.toggle('active', currentBranch === 'IG');
+}
 function setAmt(v) { document.getElementById('fAmount').value = v; renderPreview(); }
 function setAdmin(a) { document.getElementById('fAdmin').value = a; renderPreview(); }
 
+function collectPayload() {
+  return {
+    items: document.getElementById('fItems').value.trim(),
+    amount: parseInt(document.getElementById('fAmount').value || '0', 10),
+    payment_method: paymentMethod,
+    recipient_name: document.getElementById('fName').value.trim(),
+    phone: document.getElementById('fPhone').value.trim(),
+    address: document.getElementById('fAddr').value.trim(),
+    zipcode: document.getElementById('fZip').value.trim(),
+    fb_name: document.getElementById('fFb').value.trim(),
+    branch: currentBranch,
+    admin_name: document.getElementById('fAdmin').value.trim() || 'miw',
+    is_returning: isReturning,
+    bill_no: parseInt(document.getElementById('fBillNo').value || '0', 10) || 0,
+    approved_by: document.getElementById('fAdmin').value.trim() || 'web-admin',
+  };
+}
+
 function buildPreviewText() {
-  const billNo = document.getElementById('fBillNo').value.trim();
-  const items = document.getElementById('fItems').value.trim() || 'รอระบุรุ่น/ไซส์';
-  const amt = document.getElementById('fAmount').value.trim();
-  const name = document.getElementById('fName').value.trim();
-  const addr = document.getElementById('fAddr').value.trim();
-  const zip = document.getElementById('fZip').value.trim();
-  const phone = document.getElementById('fPhone').value.trim();
-  const fb = document.getElementById('fFb').value.trim();
-  const adm = document.getElementById('fAdmin').value.trim() || 'miw';
-
+  const p = collectPayload();
   const hdr = [];
-  if (billNo) hdr.push(`${billNo}.`);
-  if (isReturning) hdr.push('ลูกค้าเก่า**');
+  if (p.bill_no) hdr.push(`${p.bill_no}.`);
+  if (p.is_returning) hdr.push('ลูกค้าเก่า**');
   const top = hdr.length ? hdr.join(' ') + '\n\n' : '';
-  const tr = paymentMethod === 'โอน' ? `โอน : ${amt}` : 'โอน :';
-  const cod = paymentMethod === 'ปลายทาง' ? `ปลายทาง : ${amt}` : 'ปลายทาง :';
+  const tr = p.payment_method === 'โอน' ? `โอน : ${p.amount || ''}` : 'โอน :';
+  const cod = p.payment_method === 'ปลายทาง' ? `ปลายทาง : ${p.amount || ''}` : 'ปลายทาง :';
+  const social = p.branch === 'IG' ? `IG : ${p.fb_name}` : `facebook : ${p.fb_name}`;
+  const page = p.branch === 'IG' ? 'เพจ : IG jeans_aroundflower' : 'เพจ : Jeans around ยีนส์แฟชั่นพร้อมส่ง';
 
-  return `${top}สรุปออเดอร์การสั่งซื้อ\nจำนวน : ${items}\n${tr}\n${cod}\nชื่อ : ${name}\nที่อยู่ : ${addr}\nรหัส : ${zip}\nเบอร์ : ${phone}\nfacebook : ${fb}\nadmin : ${adm}\nเพจ : Jeans around ยีนส์แฟชั่นพร้อมส่ง`;
+  return `${top}สรุปออเดอร์การสั่งซื้อ\nจำนวน : ${p.items || 'รอระบุรุ่น/ไซส์'}\n${tr}\n${cod}\nชื่อ : ${p.recipient_name}\nที่อยู่ : ${p.address}\nรหัส : ${p.zipcode}\nเบอร์ : ${p.phone}\n${social}\nadmin : ${p.admin_name}\n${page}`;
 }
 
 function renderPreview() {
@@ -231,10 +377,14 @@ function renderPreview() {
 function setBadge(status) {
   const b = document.getElementById('statusBadge');
   b.className = 'badge ' + (status === 'APPROVED' ? 'badge-approved' : status === 'CANCELLED' ? 'badge-cancelled' : 'badge-draft');
-  b.textContent = status === 'APPROVED' ? '✅ ส่งเข้าห้องหลักแล้ว' : status === 'CANCELLED' ? '❌ ยกเลิกแล้ว' : '📝 รอตรวจอนุมัติ';
+  b.textContent = status === 'APPROVED' ? '✅ ส่งแล้ว' : status === 'CANCELLED' ? '❌ ยกเลิกแล้ว' : '📝 รออนุมัติ';
   const done = status === 'APPROVED';
-  document.getElementById('btnApprove').disabled = done;
+  document.getElementById('btnApproveBoth').disabled = done;
+  document.getElementById('btnApproveTgOnly').disabled = done;
   document.getElementById('btnCancel').disabled = done || status === 'CANCELLED';
+  const hasFbPsid = /^\d+$/.test(currentPsid || '');
+  document.getElementById('btnSendChatOnly').style.display = hasFbPsid ? 'flex' : 'none';
+  document.getElementById('btnApproveBoth').style.display = hasFbPsid ? 'flex' : 'none';
 }
 
 async function loadDraft(id) {
@@ -244,8 +394,11 @@ async function loadDraft(id) {
   const r = await fetch(`${BASE}/api/orders/draft/${id}`);
   if (!r.ok) { toast('ไม่พบบิลร่าง #' + id, true); return showQueue(); }
   const d = await r.json();
+  currentPsid = String(d.psid || '');
+  currentBranch = (d.branch || 'ONLINE').toUpperCase();
+  updateChannelChip();
   document.getElementById('fItems').value = d.items || '';
-  document.getElementById('fAmount').value = d.amount || 1290;
+  document.getElementById('fAmount').value = d.amount || 999;
   document.getElementById('fName').value = d.recipient_name || '';
   document.getElementById('fPhone').value = d.phone || '';
   document.getElementById('fAddr').value = d.address || '';
@@ -271,7 +424,7 @@ async function showQueue() {
 async function scanReadyChats() {
   const btn = document.getElementById('btnScanReady');
   btn.disabled = true;
-  btn.textContent = '⏳ กำลังสแกนแชท...';
+  btn.textContent = '⏳ กำลังสแกนแชท FB...';
   try {
     const r = await fetch(`${BASE}/api/orders/scan-ready?limit=50&push_office=false`, { method: 'POST' });
     const j = await r.json();
@@ -281,7 +434,7 @@ async function scanReadyChats() {
     toast('❌ สแกนไม่สำเร็จ', true);
   }
   btn.disabled = false;
-  btn.textContent = '🔍 สแกนแชทที่ส่งที่อยู่แล้ว';
+  btn.textContent = '🔍 สแกนแชท FB ที่ส่งที่อยู่แล้ว';
 }
 
 async function loadQueue() {
@@ -290,12 +443,13 @@ async function loadQueue() {
   const r = await fetch(`${BASE}/api/orders/drafts?limit=40`);
   const j = await r.json();
   const rows = j.drafts || [];
-  if (!rows.length) { el.innerHTML = '<div class="muted">ยังไม่มีบิลร่างในระบบ</div>'; return; }
+  if (!rows.length) { el.innerHTML = '<div class="muted">ยังไม่มีบิลร่าง — กด "🔍 สแกนแชท FB" หรือวางรูป IG ด้านบนได้เลย!</div>'; return; }
   el.innerHTML = rows.map(o => {
     const st = o.draft_status === 'APPROVED' ? '✅ ส่งแล้ว' : o.draft_status === 'CANCELLED' ? '❌ ยกเลิก' : '📝 รออนุมัติ';
+    const chTag = (o.branch || '').toUpperCase() === 'IG' ? '📸' : '📘';
     return `<a class="draft-item" href="${BASE}/draft/${o.id}" onclick="event.preventDefault(); history.pushState({},'','${BASE}/draft/${o.id}'); loadDraft(${o.id});">
       <div>
-        <div><b>#${o.id} ${o.recipient_name || o.fb_name}</b> ${o.is_returning ? '🌟' : ''}</div>
+        <div>${chTag} <b>#${o.id} ${o.recipient_name || o.fb_name}</b> ${o.is_returning ? '🌟' : ''}</div>
         <div class="muted">${o.items} | ${o.payment_method} ${o.amount}฿ | ${o.phone || '-'}</div>
       </div>
       <div class="badge ${o.draft_status === 'APPROVED' ? 'badge-approved' : o.draft_status === 'CANCELLED' ? 'badge-cancelled' : 'badge-draft'}">${st}</div>
@@ -303,25 +457,29 @@ async function loadQueue() {
   }).join('');
 }
 
-async function approveOrder() {
+async function sendCustomerChatOnly() {
   if (!currentId) return;
-  const btn = document.getElementById('btnApprove');
+  const btn = document.getElementById('btnSendChatOnly');
   btn.disabled = true;
-  btn.textContent = '⏳ กำลังส่งเข้า jeans around 2...';
-  const payload = {
-    items: document.getElementById('fItems').value.trim(),
-    amount: parseInt(document.getElementById('fAmount').value || '0', 10),
-    payment_method: paymentMethod,
-    recipient_name: document.getElementById('fName').value.trim(),
-    phone: document.getElementById('fPhone').value.trim(),
-    address: document.getElementById('fAddr').value.trim(),
-    zipcode: document.getElementById('fZip').value.trim(),
-    fb_name: document.getElementById('fFb').value.trim(),
-    admin_name: document.getElementById('fAdmin').value.trim() || 'miw',
-    is_returning: isReturning,
-    bill_no: parseInt(document.getElementById('fBillNo').value || '0', 10) || 0,
-    approved_by: document.getElementById('fAdmin').value.trim() || 'web-admin',
-  };
+  btn.textContent = '⏳ กำลังยิงเข้าแชทลูกค้า...';
+  const r = await fetch(`${BASE}/api/orders/draft/${currentId}/send-chat`, {
+    method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(collectPayload())
+  });
+  const j = await r.json();
+  btn.disabled = false;
+  btn.textContent = '💬 ยิงสรุปเข้าแชทลูกค้าอย่างเดียว';
+  if (j.ok) toast('💬 ยิงสรุปออเดอร์เข้าแชทลูกค้าเรียบร้อยแล้ว!');
+  else toast('❌ ' + (j.error || 'ยิงเข้าแชทไม่สำเร็จ'), true);
+}
+
+async function approveOrder(alsoChat) {
+  if (!currentId) return;
+  const payload = collectPayload();
+  payload.also_send_customer_chat = !!alsoChat;
+  const btn = document.getElementById(alsoChat ? 'btnApproveBoth' : 'btnApproveTgOnly');
+  btn.disabled = true;
+  const origTxt = btn.textContent;
+  btn.textContent = '⏳ กำลังส่ง...';
   const r = await fetch(`${BASE}/api/orders/draft/${currentId}/approve`, {
     method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(payload)
   });
@@ -330,12 +488,13 @@ async function approveOrder() {
     document.getElementById('fBillNo').value = j.bill_no;
     setBadge('APPROVED');
     renderPreview();
-    toast(`✅ ส่งเข้า jeans around 2 เรียบร้อย! (บิล #${j.bill_no})`);
+    const extra = j.customer_chat_sent ? ' + ยิงเข้าแชทลูกค้าแล้ว!' : (alsoChat && j.customer_chat_error ? ' (แต่แชทลูกค้าส่งไม่เข้า: ' + j.customer_chat_error + ')' : '');
+    toast(`✅ ส่งเข้า jeans around 2 เรียบร้อย! (บิล #${j.bill_no})${extra}`);
   } else {
     btn.disabled = false;
     toast('❌ ' + (j.error || 'ส่งไม่สำเร็จ'), true);
   }
-  btn.textContent = '🚀 อนุมัติ → ส่งเข้า jeans around 2 ทันที';
+  btn.textContent = origTxt;
 }
 
 async function cancelOrder() {

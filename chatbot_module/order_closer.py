@@ -78,6 +78,10 @@ def format_shop_order_block(
         header_parts.append("ลูกค้าเก่า**")
     header_line = (" ".join(header_parts) + "\n\n") if header_parts else ""
 
+    is_ig = str(order.get("branch") or "").upper() == "IG"
+    social_line = f"IG : {fb_name}" if is_ig else f"facebook : {fb_name}"
+    page_line = "เพจ : IG jeans_aroundflower" if is_ig else "เพจ : Jeans around ยีนส์แฟชั่นพร้อมส่ง"
+
     return (
         f"{header_line}"
         f"สรุปออเดอร์การสั่งซื้อ\n"
@@ -88,10 +92,145 @@ def format_shop_order_block(
         f"ที่อยู่ : {address}\n"
         f"รหัส : {zipcode}\n"
         f"เบอร์ : {phone_fmt}\n"
-        f"facebook : {fb_name}\n"
+        f"{social_line}\n"
         f"admin : {adm}\n"
-        f"เพจ : Jeans around ยีนส์แฟชั่นพร้อมส่ง"
+        f"{page_line}"
     )
+
+
+def format_customer_chat_summary(order: Dict[str, Any]) -> str:
+    """Clean customer-facing order confirmation block to send directly into the customer's FB/IG chat."""
+    amt = int(order.get("amount") or 0)
+    pm = (order.get("payment_method") or "ปลายทาง").strip()
+    pay_line = f"โอนชำระ : {amt:,} บาท (ส่งฟรี EMS)" if pm == "โอน" else f"เก็บเงินปลายทาง : {amt:,} บาท (ส่งฟรี EMS ไม่บวกเพิ่ม)"
+    zipcode = (order.get("zipcode") or "").strip()
+    address = (order.get("address") or "").strip()
+    if not zipcode and address:
+        zipcode, address = extract_zipcode_and_clean_address(address)
+    phone_fmt = format_phone_thai(order.get("phone") or "")
+    recipient_name = (order.get("recipient_name") or order.get("fb_name") or "ลูกค้า").strip()
+    items = (order.get("items") or "").strip()
+    return (
+        f"สรุปออเดอร์การสั่งซื้อค่ะ 🙏\n"
+        f"รายการ : {items}\n"
+        f"{pay_line}\n"
+        f"ชื่อผู้รับ : {recipient_name}\n"
+        f"ที่อยู่ : {address} {zipcode}\n"
+        f"เบอร์โทร : {phone_fmt}\n\n"
+        f"รบกวนพี่ตรวจสอบรุ่น ไซส์ และที่อยู่จัดส่งให้หนูอีกทีนะคะ ถ้าถูกต้องครบถ้วนเตรียมแพ็กจัดส่งฟรี EMS ให้เลยค่า ❤️"
+    )
+
+
+def extract_order_from_image_or_text(
+    image_b64: Optional[str] = None,
+    mime_type: str = "image/jpeg",
+    raw_text: str = "",
+    channel: str = "IG",
+) -> Dict[str, Any]:
+    """Use Gemini 2.5 Flash Vision to extract a complete shop order block from ANY screenshot/photo (IG DM, slip, address) or pasted text."""
+    keys = [
+        k.strip()
+        for k in (
+            os.getenv("GEMINI_API_KEY", ""),
+            os.getenv("GEMINI_API_KEY_2", ""),
+            os.getenv("GEMINI_API_KEY_3", ""),
+        )
+        if k and k.strip()
+    ]
+    ch = (channel or "IG").upper()
+    base_order: Dict[str, Any] = {
+        "psid": f"{ch}_MANUAL_{int(time.time())}",
+        "fb_name": "",
+        "recipient_name": "",
+        "phone": "",
+        "address": (raw_text or "").strip(),
+        "zipcode": "",
+        "items": "รอระบุรุ่น/ไซส์",
+        "payment_method": "โอน" if "โอน" in (raw_text or "") else "ปลายทาง",
+        "amount": 1290,
+        "branch": ch,
+        "ad_name": f"{ch}_UPLOAD",
+        "is_returning": False,
+        "admin_name": "miw",
+    }
+    if raw_text:
+        m_ph = PHONE_RE.search(raw_text)
+        if m_ph:
+            base_order["phone"] = format_phone_thai(m_ph.group(0))
+        zc, clean_a = extract_zipcode_and_clean_address(raw_text)
+        base_order["zipcode"] = zc
+        base_order["address"] = clean_a
+
+    if keys and (image_b64 or (raw_text and raw_text.strip())):
+        prompt = (
+            "คุณคือระบบแกะออเดอร์ร้าน Jeans Around จากรูปภาพ (แคปแชท IG / รูปที่อยู่ / สลิปโอนเงิน) และ/หรือข้อความ\n"
+            "จงสกัดข้อมูลเป็น JSON เท่านั้น ห้ามมั่วข้อมูลที่ไม่มีในรูป/ข้อความ:\n"
+            "- items: รหัสสินค้าและไซส์ เช่น XRP66/4XL หรือ XRP70ฟ้า/XL (ถ้าไม่มีให้ใส่ 'รอระบุรุ่น/ไซส์')\n"
+            "- payment_method: 'โอน' (ถ้าเห็นสลิปโอนเงิน/คำว่าโอน) หรือ 'ปลายทาง'\n"
+            "- amount: ยอดเงินตัวเลขจำนวนเต็ม (บาท) เช่น 999, 1090, 1190, 1290, 1999, 2100, 2400 (ถ้าเป็นสลิปให้เอายอดโอนจริงจากสลิป)\n"
+            "- recipient_name: ชื่อ-นามสกุลผู้รับ (แยกจากที่อยู่ให้สะอาด)\n"
+            "- address: ที่อยู่จัดส่งเต็มๆ ตัดชื่อผู้รับ เบอร์โทร และรหัสไปรษณีย์ 5 หลักออก\n"
+            "- zipcode: รหัสไปรษณีย์ 5 หลัก\n"
+            "- phone: เบอร์โทร 10 หลัก รูปแบบ 0XX-XXXXXXX\n"
+            "- fb_name: ชื่อแอคเคานต์ IG หรือชื่อ Facebook ของลูกค้าที่เห็นด้านบนแชท (ถ้าไม่มีให้ใส่ชื่อผู้รับ)\n"
+        )
+        parts: List[Dict[str, Any]] = [{"text": prompt}]
+        if raw_text and raw_text.strip():
+            parts.append({"text": f"ข้อความที่แนบมา:\n{raw_text.strip()[:2500]}"})
+        if image_b64:
+            clean_b64 = image_b64.split(",", 1)[-1].strip()
+            parts.append({"inline_data": {"mime_type": mime_type or "image/jpeg", "data": clean_b64}})
+
+        model = os.getenv("GEMINI_MODEL", "gemini-2.5-flash").strip() or "gemini-2.5-flash"
+        payload = {
+            "contents": [{"parts": parts}],
+            "generationConfig": {"temperature": 0.0, "responseMimeType": "application/json", "maxOutputTokens": 500},
+        }
+        for api_key in keys:
+            try:
+                r = requests.post(
+                    f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
+                    params={"key": api_key},
+                    json=payload,
+                    timeout=18,
+                )
+                if r.status_code != 200:
+                    continue
+                cand = (((r.json().get("candidates") or [{}])[0].get("content") or {}).get("parts") or [{}])[0].get("text") or ""
+                parsed = json.loads(cand)
+                if not isinstance(parsed, dict):
+                    continue
+                for fld in ("items", "recipient_name", "address", "zipcode", "phone", "fb_name"):
+                    val = str(parsed.get(fld) or "").strip()
+                    if val and val.lower() not in ("null", "none", "n/a", "-"):
+                        base_order[fld] = val
+                if parsed.get("payment_method") in ("โอน", "ปลายทาง"):
+                    base_order["payment_method"] = parsed["payment_method"]
+                try:
+                    ai_amt = int(float(str(parsed.get("amount") or "0").replace(",", "").strip()))
+                    if 100 <= ai_amt <= 50000:
+                        base_order["amount"] = ai_amt
+                except Exception:
+                    pass
+                break
+            except Exception:
+                continue
+
+    if base_order.get("phone"):
+        base_order["phone"] = format_phone_thai(base_order["phone"])
+    if not base_order.get("zipcode") and base_order.get("address"):
+        zc, clean_a = extract_zipcode_and_clean_address(base_order["address"])
+        base_order["zipcode"] = zc
+        base_order["address"] = clean_a
+    if not base_order.get("fb_name"):
+        base_order["fb_name"] = base_order.get("recipient_name") or "ลูกค้า IG"
+    if not base_order.get("recipient_name"):
+        base_order["recipient_name"] = base_order["fb_name"]
+    base_order["is_returning"] = check_is_returning_customer(
+        psid="", phone=base_order.get("phone", ""), fb_name=base_order.get("fb_name", "")
+    )
+    base_order["raw_summary"] = format_shop_order_block(base_order, bill_no=None, admin_name="miw")
+    return base_order
 
 
 def _ai_refine_order_extraction(messages: List[Dict[str, Any]], regex_order: Dict[str, Any]) -> Dict[str, Any]:
@@ -413,11 +552,12 @@ def send_order_draft_to_office(order: Dict[str, Any]) -> Optional[str]:
     reply_markup = {
         "inline_keyboard": [
             [
-                {"text": "✅ ส่งห้องหลัก (miw)", "callback_data": f"approve_draft:{oid}:miw"},
-                {"text": "✅ ส่งห้องหลัก (som)", "callback_data": f"approve_draft:{oid}:som"},
+                {"text": "✅ ส่ง TG+แชท (miw)", "callback_data": f"approve_both:{oid}:miw"},
+                {"text": "✅ ส่ง TG+แชท (som)", "callback_data": f"approve_both:{oid}:som"},
             ],
             [
-                {"text": "✏️ แก้ไข / Copy (5 วิ)", "url": edit_url},
+                {"text": "📨 ส่งแค่ TG (miw)", "callback_data": f"approve_draft:{oid}:miw"},
+                {"text": "✏️ แก้ไข / Copy", "url": edit_url},
                 {"text": "❌ ยกเลิก", "callback_data": f"cancel_draft:{oid}"},
             ],
         ]
@@ -445,13 +585,41 @@ def send_order_draft_to_office(order: Dict[str, Any]) -> Optional[str]:
     return None
 
 
+def send_order_summary_to_customer_chat(
+    order_id: int,
+    overrides: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """Send the clean customer-facing order confirmation block directly into that customer's FB Messenger chat."""
+    existing = get_order_by_id(int(order_id))
+    if not existing:
+        return {"ok": False, "error": "ไม่พบบิลร่างนี้"}
+    psid = str(existing.get("psid") or "").strip()
+    if not psid or not psid.isdigit():
+        return {"ok": False, "error": "บิลนี้มาจาก IG/อัปโหลดรูป (ยังไม่มี PSID แชท FB) — กดปุ่ม Copy ไปวางตอบใน IG ได้เลยครับ"}
+
+    merged = dict(existing)
+    if overrides:
+        for k in ("items", "payment_method", "recipient_name", "address", "zipcode", "phone", "fb_name", "admin_name", "branch"):
+            if k in overrides and overrides[k] is not None:
+                merged[k] = str(overrides[k]).strip()
+        if "amount" in overrides and overrides["amount"] not in (None, ""):
+            merged["amount"] = int(str(overrides["amount"]).replace(",", "").strip())
+
+    cust_msg = format_customer_chat_summary(merged)
+    res = meta_client.send_messages(psid, [cust_msg])
+    if res.get("ok"):
+        return {"ok": True, "psid": psid, "sent_text": cust_msg}
+    return {"ok": False, "error": res.get("error") or "ส่งเข้าแชทลูกค้าไม่สำเร็จ (อาจเกิน 24 ชม. หรือติดสิทธิ์ Meta)"}
+
+
 def approve_order_draft(
     order_id: int,
     admin_name: str = "miw",
     approved_by: str = "admin",
     overrides: Optional[Dict[str, Any]] = None,
+    also_send_customer_chat: bool = False,
 ) -> Dict[str, Any]:
-    """Approve a draft order and post the exact formatted block directly to jeans around 2 (-4242902075)."""
+    """Approve a draft order, post the exact formatted block directly to jeans around 2 (-4242902075), and optionally fire confirmation into the customer's FB chat."""
     existing = get_order_by_id(int(order_id))
     if not existing:
         return {"ok": False, "error": "ไม่พบบิลร่างนี้"}
@@ -460,7 +628,7 @@ def approve_order_draft(
 
     merged = dict(existing)
     if overrides:
-        for k in ("items", "payment_method", "recipient_name", "address", "zipcode", "phone", "fb_name", "admin_name"):
+        for k in ("items", "payment_method", "recipient_name", "address", "zipcode", "phone", "fb_name", "admin_name", "branch"):
             if k in overrides and overrides[k] is not None:
                 merged[k] = str(overrides[k]).strip()
         if "amount" in overrides and overrides["amount"] not in (None, ""):
@@ -495,6 +663,16 @@ def approve_order_draft(
     except Exception as e:
         return {"ok": False, "error": str(e)}
 
+    chat_sent = False
+    chat_err = ""
+    if also_send_customer_chat:
+        psid = str(merged.get("psid") or "").strip()
+        if psid.isdigit():
+            c_res = meta_client.send_messages(psid, [format_customer_chat_summary(merged)])
+            chat_sent = bool(c_res.get("ok"))
+            if not chat_sent:
+                chat_err = str(c_res.get("error") or "")
+
     approved_at_bkk = datetime.now(BKK_TZ).strftime("%Y-%m-%d %H:%M:%S")
     update_order_by_id(
         int(order_id),
@@ -507,6 +685,7 @@ def approve_order_draft(
             "zipcode": merged.get("zipcode", ""),
             "phone": merged.get("phone", ""),
             "fb_name": merged.get("fb_name", ""),
+            "branch": merged.get("branch", "ONLINE"),
             "is_returning": 1 if merged.get("is_returning") else 0,
             "admin_name": adm,
             "bill_no": bill_no,
@@ -520,14 +699,22 @@ def approve_order_draft(
 
     office_chat_id = (os.getenv("TELEGRAM_OFFICE_LOPBURI_CHAT_ID", "-5519732256") or "-5519732256").strip()
     if existing.get("tg_draft_msg_id"):
+        chat_note = " + 💬 ยิงเข้าแชทลูกค้าแล้ว" if chat_sent else ""
         _edit_office_draft_card(
             office_chat_id,
             existing["tg_draft_msg_id"],
-            f"✅ <b>อนุมัติส่งเข้า jeans around 2 เรียบร้อย!</b> (บิล #{bill_no} | admin: <code>{html.escape(adm)}</code> | โดย {html.escape(approved_by)})\n\n"
+            f"✅ <b>อนุมัติส่งเข้า jeans around 2 เรียบร้อย!{chat_note}</b> (บิล #{bill_no} | admin: <code>{html.escape(adm)}</code> | โดย {html.escape(approved_by)})\n\n"
             f"<pre>{html.escape(final_block)}</pre>",
         )
 
-    return {"ok": True, "order_id": int(order_id), "bill_no": bill_no, "raw_summary": final_block}
+    return {
+        "ok": True,
+        "order_id": int(order_id),
+        "bill_no": bill_no,
+        "raw_summary": final_block,
+        "customer_chat_sent": chat_sent,
+        "customer_chat_error": chat_err,
+    }
 
 
 def cancel_order_draft(order_id: int, cancelled_by: str = "admin") -> Dict[str, Any]:
