@@ -48,7 +48,7 @@ from db import (
     utc_now_iso,
 )
 from ads_monitor import check_and_reset_spend_cap_0800, run_ads_monitor_cycle
-from reply_guard import ADMIN_YIELD_SEC, guard_bubbles, seconds_since_human_admin
+from reply_guard import ADMIN_YIELD_SEC, ai_critic_check_and_rewrite, guard_bubbles, seconds_since_human_admin
 from grill_engine import ADMIN_BILL_MARKERS, SYSTEM_ORDER_MARKERS, _dominant_ad_branch, detect_branch, grill_conversation, is_auto_ad_greeting_text, parse_iso_dt
 from learner import learn_from_page_chats
 from meta_client import meta_client
@@ -456,6 +456,21 @@ async def process_customer_turn(psid: str, trigger_type: str = "INSTANT_REPLY") 
             bubbles = _gb
             if not bubbles:
                 return {"decision": "BLOCK", "reason": "reply_guard_removed_all: " + "; ".join(_gr)[:120]}
+            # Stage 2: Token-efficient AI-Checks-AI Critic Loop (verifies prices, context, polite declines, shirts OOS)
+            _cb, _cnote = await asyncio.to_thread(
+                ai_critic_check_and_rewrite,
+                brain_messages or messages,
+                bubbles,
+                f"{conv.get('ad_name') or ''} {ad_post_text or ''}".strip(),
+                is_followup,
+            )
+            if _cnote:
+                log_grill(psid, conv.get("customer_name", "ลูกค้า"), trigger_type, "CRITIC_LOOP", _cnote[:300], _cb)
+            if not _cb:
+                if _cnote.startswith("CRITIC_BLOCK"):
+                    upsert_conversation({"psid": psid, "status": "CLOSED_GRACEFULLY", "next_followup_at": None})
+                return {"decision": "BLOCK", "reason": _cnote or "critic_blocked"}
+            bubbles = _cb
         if not bubbles:
             from brain_3enter import LAST_LLM_STATUS as _llm_st
             llm_failed = not bool(_llm_st.get("ok", True))
@@ -1124,7 +1139,7 @@ async def followup_loop() -> None:
                 for iar in idle_admin_rows:
                     lc_d = parse_iso_dt(iar["last_customer_msg_at"])
                     la_d = parse_iso_dt(iar["last_admin_msg_at"])
-                    if lc_d and (now_dt - lc_d).total_seconds() <= 82800 and (not la_d or (now_dt - la_d).total_seconds() >= 900):
+                    if lc_d and (now_dt - lc_d).total_seconds() <= 82800 and (not la_d or (now_dt - la_d).total_seconds() >= 300):
                         upsert_conversation({"psid": iar["psid"], "status": "WAITING_REPLY", "next_followup_at": utc_now_iso()})
                 for ur in unbilled_rows:
                     u_dt = parse_iso_dt(ur["last_customer_msg_at"])
@@ -1147,7 +1162,8 @@ async def followup_loop() -> None:
                                 0,
                             )
                 bkk_now = datetime.now(BKK_TZ)
-                is_late_night = (bkk_now.hour == 23 and bkk_now.minute >= 30) or (bkk_now.hour < 7) or (bkk_now.hour == 7 and bkk_now.minute < 30)
+                # Active auto-follow/broadcast window: 06:00–22:00 BKK (after 22:00 only reply/follow if customer is actively chatting <= 30m)
+                is_late_night = (bkk_now.hour >= 22) or (bkk_now.hour < 6)
                 for r in rows:
                     due_dt = parse_iso_dt(r["next_followup_at"])
                     if due_dt and due_dt <= now_dt:

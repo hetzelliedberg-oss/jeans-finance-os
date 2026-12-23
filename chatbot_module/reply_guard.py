@@ -150,3 +150,96 @@ def guard_bubbles(messages: List[Dict[str, Any]], bubbles: List[str]) -> Tuple[L
     if mixed and "drop:mixed_basket_pair_price" in reasons and not out:
         out = ["ขายาวหนึ่งตัวกับขาสั้นหนึ่งตัว ราคารวมตามราคาแต่ละรุ่นเลยนะคะพี่", "เดี๋ยวแอดมินสรุปยอดรวมและโปรพิเศษให้อีกทีค่ะ ส่งฟรี EMS รอบพรุ่งนี้เลย"]
     return out, reasons
+
+
+_HIGH_STAKES_RE = re.compile(
+    r"(?:\d{3,4}|บาท|โปร|ลด|ไซส์|ไซด์|เอว|สะโพก|เสื้อ|เซต|โอน|ปลายทาง|ที่อยู่|[2-6]?\s*XL)",
+    re.IGNORECASE,
+)
+
+
+def ai_critic_check_and_rewrite(
+    messages: List[Dict[str, Any]],
+    proposed_bubbles: List[str],
+    ad_context: str = "",
+    is_followup: bool = False,
+) -> Tuple[List[str], str]:
+    """Token-efficient AI-Checks-AI Critic Loop:
+    Runs ONLY on high-stakes replies (prices, sizes, promos, closing, or follow-ups).
+    Verifies context accuracy, blocks polite-decline/claim chats, and rewrites mistakes before sending.
+    """
+    import json
+    import os
+    import requests
+
+    if not proposed_bubbles or os.getenv("DISABLE_AI_CRITIC", "false").lower() == "true":
+        return proposed_bubbles, ""
+
+    joined_prop = " ".join(proposed_bubbles)
+    if (not is_followup) and (not _HIGH_STAKES_RE.search(joined_prop)):
+        return proposed_bubbles, ""
+
+    keys = [
+        k.strip()
+        for k in (
+            os.getenv("GEMINI_API_KEY", ""),
+            os.getenv("GEMINI_API_KEY_2", ""),
+            os.getenv("GEMINI_API_KEY_3", ""),
+        )
+        if k and k.strip()
+    ]
+    if not keys:
+        return proposed_bubbles, ""
+
+    convo = []
+    for m in (messages or [])[-8:]:
+        role = "ลูกค้า" if m.get("sender_role") == "customer" else "เพจ"
+        t = (m.get("text") or "").strip()
+        if t:
+            convo.append(f"{role}: {t[:220]}")
+    if not convo:
+        return proposed_bubbles, ""
+
+    prompt = (
+        "คุณคือ AI Critic ตรวจคำตอบของ Sales AI ร้าน Jeans Around ก่อนส่งให้ลูกค้า ตอบเป็น JSON เท่านั้น:\n"
+        '{"pass": true/false, "block": true/false, "issue": "เหตุผลสั้นๆ", "fixed_bubbles": ["ประโยคที่แก้แล้ว"]}\n'
+        "เช็ก 5 กฎเหล็ก:\n"
+        "1. ถ้าลูกค้าปฏิเสธแล้ว (เช่น ยังไม่สั่ง, ไม่ค่ะ, งบไม่พอ, ยาวไปไม่เอา, รำคาญ) หรือแจ้งส่งของผิด/เคลม → pass=false, block=true ทันที!\n"
+        "2. ห้ามมั่วราคา/โปรไม่ตรงกับแอดหรือที่เพจเคยบอกด้านบน (ถ้าไม่มั่นใจราคาให้เลี่ยงระบุตัวเลข)\n"
+        "3. ห้ามเสนอขาย 'เสื้อ' หรือ 'เซตเสื้อ+กางเกง' เด็ดขาด (เสื้อหมดสต็อก! อัพเซลได้เฉพาะกางเกง 2 ตัว)\n"
+        "4. อ่านบริบทไซส์/เอว/สะโพกให้ถูก (เช่น '3 XL' = 3XL) และห้ามถามซ้ำสิ่งที่ลูกค้าเพิ่งบอกไปแล้ว\n"
+        "5. ถ้าคำตอบดีและปลอดภัยอยู่แล้ว → pass=true, block=false, fixed_bubbles=[]\n\n"
+        f"บริบทแอด: {(ad_context or '')[:220]}\n"
+        f"แชทล่าสุด:\n" + "\n".join(convo) + "\n\n"
+        f"คำตอบที่ Sales AI กำลังจะส่ง ({'FOLLOWUP' if is_followup else 'REPLY'}):\n"
+        + json.dumps(proposed_bubbles, ensure_ascii=False)
+    )
+    model = os.getenv("GEMINI_MODEL", "gemini-2.5-flash").strip() or "gemini-2.5-flash"
+    payload = {
+        "contents": [{"parts": [{"text": prompt}]}],
+        "generationConfig": {"temperature": 0.0, "responseMimeType": "application/json", "maxOutputTokens": 280},
+    }
+    for api_key in keys:
+        try:
+            r = requests.post(
+                f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
+                params={"key": api_key},
+                json=payload,
+                timeout=6,
+            )
+            if r.status_code != 200:
+                continue
+            raw = (((r.json().get("candidates") or [{}])[0].get("content") or {}).get("parts") or [{}])[0].get("text") or ""
+            verdict = json.loads(raw)
+            if not isinstance(verdict, dict):
+                return proposed_bubbles, ""
+            if verdict.get("block") is True:
+                return [], f"CRITIC_BLOCK: {verdict.get('issue') or 'blocked'}"
+            if verdict.get("pass") is False:
+                fixed = [str(x).strip() for x in (verdict.get("fixed_bubbles") or []) if str(x).strip()]
+                if fixed:
+                    return fixed[:3], f"CRITIC_FIXED: {verdict.get('issue') or 'rewritten'}"
+            return proposed_bubbles, ""
+        except Exception:
+            continue
+    return proposed_bubbles, ""
