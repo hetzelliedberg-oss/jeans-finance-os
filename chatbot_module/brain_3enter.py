@@ -839,15 +839,16 @@ def _build_fallback_3enter(
                     "ไม่ซื้อไม่เป็นไรทักคุยกันได้ค่า",
                 ],
                 [
-                    f"{call_name}คะ หนูไม่รบกวนแล้วน้า",
-                    "พร้อมรับวันไหนทักหาหนูได้ตลอดเลยค่ะ",
-                    "ขอบคุณมากๆ ค่า 🙏",
+                    f"{call_name}คะ ถ้าอยากคุ้มสุดแนะนำจัดคู่กางเกง 2 ตัวสลับใส่เลยค่า",
+                    "มีส่วนลดคู่พิเศษแถมส่งฟรี EMS เก็บปลายทางไม่บวกเพิ่มด้วยนะคะ",
+                    "แจ้งเอวหรือไซส์ที่ใส่ประจำให้หนูเช็กของพร้อมส่งรอบนี้ได้เลยค่า",
                 ],
             ]
-        start_idx = max(0, followup_stage)
+        start_idx = max(0, followup_stage) % max(1, len(stages))
         has_known_waist = bool(facts.get("waist") or facts.get("rec_size"))
         has_known_weight = bool(facts.get("weight"))
-        for cand_idx in range(start_idx, len(stages)):
+        for offset in range(len(stages)):
+            cand_idx = (start_idx + offset) % len(stages)
             cand = stages[cand_idx]
             cand_joined = " ".join(cand)
             if has_known_waist and ("ใส่เอว" in cand_joined or "เอวหรือสะโพก" in cand_joined or "เทียบไซส์พอดีตัว" in cand_joined):
