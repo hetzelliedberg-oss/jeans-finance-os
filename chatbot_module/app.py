@@ -53,6 +53,7 @@ from grill_engine import ADMIN_BILL_MARKERS, SYSTEM_ORDER_MARKERS, _dominant_ad_
 from learner import learn_from_page_chats
 from meta_client import meta_client
 from db import (
+    get_latest_order_by_psid,
     get_order_by_id,
     list_order_drafts,
     save_order,
@@ -1004,6 +1005,16 @@ async def poller_loop() -> None:
 
                 upsert_conversation(upsert_data)
                 asyncio.create_task(asyncio.to_thread(_check_fraud_and_deletions, psid, cust_name, upsert_data["branch"], raw_msgs))
+                if not admin_billed_active and cust_dt and cust_age_sec <= 43200:
+                    asyncio.create_task(
+                        asyncio.to_thread(
+                            _maybe_auto_draft_order,
+                            psid,
+                            cust_name,
+                            upsert_data["branch"],
+                            upsert_data.get("ad_name") or "",
+                        )
+                    )
 
                 # Fire AI instant reply FIRST (non-blocking) on EVERY customer message — never yields to human admin!
                 is_turn_locked = bool(_psid_locks.get(psid) and _psid_locks[psid].locked())
@@ -1684,6 +1695,103 @@ async def api_cancel_order_draft(order_id: int, request: Request):
     cancelled_by = (body.get("cancelled_by") or "web-admin").strip()
     res = await asyncio.to_thread(cancel_order_draft, order_id, cancelled_by)
     return res
+
+
+_AUTO_DRAFT_SEEN: Dict[str, float] = {}
+_ADDR_CUE_RE = re.compile(r"(?:บ้านเลขที่|เลขที่|หมู่|ม\.|ต\.|ตำบล|อ\.|อำเภอ|จ\.|จังหวัด|แขวง|เขต|ซอย|ถนน|รหัส|[1-9]\d{4})")
+_PHONE_ANY_RE = re.compile(r"0[689]\d[\-\s]?\d{3}[\-\s]?\d{4}")
+
+
+def _maybe_auto_draft_order(psid: str, customer_name: str, branch: str = "ONLINE", ad_name: str = "") -> Optional[int]:
+    """Silently detect ANY chat (AI-handled OR human-admin-handled) where customer gave phone+address and no bill yet -> push 5-sec Draft Card."""
+    now_ts = time.time()
+    if now_ts - _AUTO_DRAFT_SEEN.get(psid, 0) < 180:
+        return None
+    _AUTO_DRAFT_SEEN[psid] = now_ts
+
+    msgs = get_messages(psid, limit=30)
+    if not msgs:
+        return None
+
+    # Isolate messages AFTER any previous completed bill
+    bill_markers = ("สรุปออเดอร์การสั่งซื้อ", "เปิดบิลแล้ว", "ทำเครื่องหมายคำสั่งซื้อว่าจัดส่งแล้ว", "marked the order as dispatched")
+    last_bill_idx = -1
+    for i, m in enumerate(msgs):
+        if any(mk in (m.get("text") or "") for mk in bill_markers):
+            last_bill_idx = i
+    active = msgs[last_bill_idx + 1 :] if last_bill_idx >= 0 else msgs
+    cust_texts = [(m.get("text") or "").strip() for m in active if m.get("sender_role") == "customer" and (m.get("text") or "").strip()]
+    if not cust_texts:
+        return None
+
+    joined_cust = "\n".join(cust_texts[-8:])
+    if not (_PHONE_ANY_RE.search(joined_cust) and _ADDR_CUE_RE.search(joined_cust)):
+        return None
+
+    # Dedupe: skip if we already created an order/draft for this PSID within the last 3 hours
+    latest_o = get_latest_order_by_psid(psid)
+    if latest_o:
+        odt = parse_iso_dt(latest_o.get("created_at") or "")
+        if odt and (datetime.now(timezone.utc) - odt).total_seconds() < 10800:
+            return None
+
+    order = extract_order_from_chat(psid, customer_name or "ลูกค้า", msgs, branch or "ONLINE", ad_name or "")
+    order["draft_status"] = "DRAFT"
+    order["telegram_sent"] = False
+    oid = save_order(order)
+    order["id"] = oid
+    if not get_bool_setting("dry_run_mode", False):
+        send_order_draft_to_office(order)
+    return oid
+
+
+@app.post("/api/orders/scan-ready")
+async def api_scan_ready_order_drafts(limit: int = 50, push_office: bool = False):
+    """On-demand scan of latest FB conversations to auto-create drafts for customers who already sent phone+address."""
+    convs = await asyncio.to_thread(meta_client.fetch_conversations, limit, 15)
+    created = []
+    for c in convs:
+        parts = (c.get("participants") or {}).get("data", [])
+        cust_p = next((p for p in parts if p.get("id") != meta_client.page_id), None)
+        if not cust_p:
+            continue
+        psid = cust_p.get("id")
+        cname = cust_p.get("name") or "ลูกค้า"
+        raw_msgs = list(reversed((c.get("messages") or {}).get("data", [])))
+        if not raw_msgs:
+            continue
+        msgs = []
+        for m in raw_msgs:
+            fid = (m.get("from") or {}).get("id")
+            msgs.append({
+                "sender_role": "admin" if fid == meta_client.page_id else "customer",
+                "text": (m.get("message") or "").strip(),
+                "created_at": m.get("created_time") or "",
+            })
+        bill_markers = ("สรุปออเดอร์การสั่งซื้อ", "เปิดบิลแล้ว", "ทำเครื่องหมายคำสั่งซื้อว่าจัดส่งแล้ว", "marked the order as dispatched")
+        last_bill_idx = -1
+        for i, m in enumerate(msgs):
+            if any(mk in (m.get("text") or "") for mk in bill_markers):
+                last_bill_idx = i
+        active = msgs[last_bill_idx + 1 :] if last_bill_idx >= 0 else msgs
+        cust_texts = [m["text"] for m in active if m["sender_role"] == "customer" and m["text"]]
+        joined_cust = "\n".join(cust_texts[-8:])
+        if not (_PHONE_ANY_RE.search(joined_cust) and _ADDR_CUE_RE.search(joined_cust)):
+            continue
+        latest_o = get_latest_order_by_psid(psid)
+        if latest_o:
+            odt = parse_iso_dt(latest_o.get("created_at") or "")
+            if odt and (datetime.now(timezone.utc) - odt).total_seconds() < 43200:
+                continue
+        order = await asyncio.to_thread(extract_order_from_chat, psid, cname, msgs, "ONLINE", "")
+        order["draft_status"] = "DRAFT"
+        order["telegram_sent"] = False
+        oid = save_order(order)
+        order["id"] = oid
+        if push_office:
+            await asyncio.to_thread(send_order_draft_to_office, order)
+        created.append({"id": oid, "name": order.get("recipient_name"), "items": order.get("items"), "amount": order.get("amount"), "payment_method": order.get("payment_method")})
+    return {"ok": True, "scanned": len(convs), "created_count": len(created), "created": created}
 
 
 @app.post("/api/orders/draft-from-psid/{psid}")

@@ -43,8 +43,9 @@
 </head>
 <body>
 <div class="wrap">
-  <div class="topbar">
+  <div class="topbar" style="gap:8px;flex-wrap:wrap;">
     <div class="pill"><span id="aiDot" class="dot"></span><span id="aiText">AI กำลังตอบลูกค้า</span></div>
+    <a href="/chatbot/drafts" style="text-decoration:none;background:#10b981;color:#052e16;padding:6px 13px;border-radius:999px;font-size:13px;font-weight:800;display:inline-flex;align-items:center;gap:5px;box-shadow:0 2px 8px #10b98144;">🧾 บิลร่าง 5 วิ <span id="draftCntBadge" style="background:#052e16;color:#34d399;padding:1px 7px;border-radius:999px;font-size:11px;">0</span></a>
   </div>
 
   <!-- TAB 1: REAL MONEY & ROAS COMMAND CENTER -->
@@ -375,6 +376,16 @@ async function saveProduct(){
   document.getElementById('pSku').value=''; document.getElementById('pName').value='';
   loadProducts();
 }
+async function refreshDraftBadge(){
+  try {
+    const r = await fetch(`${BASE}/api/orders/drafts?status=DRAFT&limit=50`);
+    const j = await r.json();
+    const el = document.getElementById('draftCntBadge');
+    if(el) el.textContent = (j.drafts || []).length;
+  } catch(e){}
+}
+refreshDraftBadge();
+setInterval(refreshDraftBadge, 20000);
 loadSummary();
 </script>
 </body>

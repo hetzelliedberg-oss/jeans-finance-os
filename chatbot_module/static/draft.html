@@ -76,9 +76,12 @@
   </div>
 
   <div id="queueView" class="card" style="display:none;">
-    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;gap:6px;flex-wrap:wrap;">
       <b>คิวบิลร่างล่าสุด (คลิกเพื่อตรวจ/ส่ง)</b>
-      <button class="btn btn-sm" onclick="loadQueue()">🔄 รีเฟรช</button>
+      <div style="display:flex;gap:6px;">
+        <button id="btnScanReady" class="btn btn-sm" style="background:#10b981;color:#052e16;" onclick="scanReadyChats()">🔍 สแกนแชทที่ส่งที่อยู่แล้ว</button>
+        <button class="btn btn-sm" onclick="loadQueue()">🔄 รีเฟรช</button>
+      </div>
     </div>
     <div id="queueList" class="muted">กำลังโหลด...</div>
   </div>
@@ -263,6 +266,22 @@ async function showQueue() {
   document.getElementById('statusBadge').textContent = 'QUEUE';
   document.getElementById('statusBadge').className = 'badge badge-draft';
   await loadQueue();
+}
+
+async function scanReadyChats() {
+  const btn = document.getElementById('btnScanReady');
+  btn.disabled = true;
+  btn.textContent = '⏳ กำลังสแกนแชท...';
+  try {
+    const r = await fetch(`${BASE}/api/orders/scan-ready?limit=50&push_office=false`, { method: 'POST' });
+    const j = await r.json();
+    toast(`✅ สแกน ${j.scanned || 0} แชท — เจอบิลร่างใหม่ ${j.created_count || 0} บิล!`);
+    await loadQueue();
+  } catch (e) {
+    toast('❌ สแกนไม่สำเร็จ', true);
+  }
+  btn.disabled = false;
+  btn.textContent = '🔍 สแกนแชทที่ส่งที่อยู่แล้ว';
 }
 
 async function loadQueue() {
