@@ -852,8 +852,12 @@ def close_and_record_order(
     is_clean_thai = bool(raw_first) and not re.search(r"[A-Za-z0-9]", raw_first) and len(raw_first) <= 12 and raw_first not in ("พี่", "คุณ", "แม่", "เจ้", "เจ๊", "ป้า", "ลูกค้า")
     call_name = f"พี่{raw_first}" if is_clean_thai else "พี่"
     sched = order.get("scheduled_date")
-    summary_bubble = format_customer_chat_summary(order)
-    confirm_bubbles = [summary_bubble]
+    # NEVER auto-fire สรุปออเดอร์ into customer chat prematurely — acknowledge address & upsell 2nd pair first!
+    # Admin sends the official summary block via 1-tap button only when customer is done adding items.
+    confirm_bubbles = [
+        f"รับทราบชื่อ-ที่อยู่เรียบร้อยเลยค่ะ{call_name} เดี๋ยวแอดมินดูแลสรุปยอดให้นะคะ ❤️",
+        "ก่อนสรุปบิลรอบนี้ รับกางเกงเพิ่มอีก 1 ตัวเป็นคู่ 2 ตัวสลับใส่รับโปรคู่ลดเพิ่มส่งฟรี EMS รอบเดียวกันเลยไหมคะ",
+    ]
     if sched:
         confirm_bubbles.append(f"บันทึกนัดส่งวันที่ {sched} ให้เรียบร้อยค่ะ ส่งฟรี EMS นะคะ")
     return {"order": order, "confirm_bubbles": confirm_bubbles}

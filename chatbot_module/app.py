@@ -1805,17 +1805,8 @@ def _maybe_auto_draft_order(psid: str, customer_name: str, branch: str = "ONLINE
     oid = save_order(order)
     order["id"] = oid
     if not get_bool_setting("dry_run_mode", False):
+        # Push internal Draft Card to Office ลพบุรี ONLY — NEVER auto-send สรุปออเดอร์ into customer's FB chat (let admin upsell first & tap Send when ready!)
         send_order_draft_to_office(order)
-        # Also fire the clean fact-data order block directly into the customer's FB chat!
-        if str(psid).isdigit():
-            try:
-                cust_summary = format_customer_chat_summary(order)
-                s_res = meta_client.send_messages(str(psid), [cust_summary])
-                if s_res.get("ok"):
-                    mid = (s_res.get("msg_ids") or [f"draft_sum_{oid}"])[0]
-                    save_message(mid, str(psid), "bot", cust_summary, utc_now_iso())
-            except Exception as e:
-                print(f"[AutoDraft] Send customer chat summary error: {e}")
     return oid
 
 
