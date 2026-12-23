@@ -52,7 +52,19 @@ from reply_guard import ADMIN_YIELD_SEC, guard_bubbles, seconds_since_human_admi
 from grill_engine import ADMIN_BILL_MARKERS, SYSTEM_ORDER_MARKERS, _dominant_ad_branch, detect_branch, grill_conversation, is_auto_ad_greeting_text, parse_iso_dt
 from learner import learn_from_page_chats
 from meta_client import meta_client
-from order_closer import close_and_record_order, update_order_and_reconfirm
+from db import (
+    get_order_by_id,
+    list_order_drafts,
+    save_order,
+)
+from order_closer import (
+    approve_order_draft,
+    cancel_order_draft,
+    close_and_record_order,
+    extract_order_from_chat,
+    send_order_draft_to_office,
+    update_order_and_reconfirm,
+)
 from telegram_notifier import notify_admins_boss_mode, send_telegram_handoff
 
 _psid_locks: Dict[str, asyncio.Lock] = {}
@@ -1303,6 +1315,14 @@ async def lifespan(app: FastAPI):
     t4 = asyncio.create_task(self_grill_loop())
     t5 = asyncio.create_task(keepalive_loop())
     t6 = asyncio.create_task(ads_monitor_loop())
+    if os.path.isdir("/opt/render/project/src") and os.getenv("TELEGRAM_BOT_TOKEN"):
+        async def _auto_reg_tg_wh():
+            try:
+                await asyncio.sleep(5)
+                await api_register_telegram_webhook()
+            except Exception:
+                pass
+        asyncio.create_task(_auto_reg_tg_wh())
     yield
     t1.cancel()
     t2.cancel()
@@ -1624,6 +1644,136 @@ async def mobile_dashboard_page():
     if os.path.exists(mobile_html):
         return FileResponse(mobile_html)
     raise HTTPException(status_code=404, detail="Mobile Dashboard not found")
+
+
+# ─── 5-SECOND AI ORDER DRAFT APPROVER + TELEGRAM INLINE-BUTTON WEBHOOK ───
+@app.get("/drafts")
+@app.get("/draft/{order_id}")
+async def order_draft_page(order_id: Optional[int] = None):
+    draft_html = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static", "draft.html")
+    if os.path.exists(draft_html):
+        return FileResponse(draft_html)
+    raise HTTPException(status_code=404, detail="Order Draft page not found")
+
+
+@app.get("/api/orders/drafts")
+async def api_list_order_drafts(limit: int = 40, status: Optional[str] = None):
+    return {"drafts": list_order_drafts(limit=limit, status=status)}
+
+
+@app.get("/api/orders/draft/{order_id}")
+async def api_get_order_draft(order_id: int):
+    row = get_order_by_id(order_id)
+    if not row:
+        raise HTTPException(status_code=404, detail="Draft not found")
+    return row
+
+
+@app.post("/api/orders/draft/{order_id}/approve")
+async def api_approve_order_draft(order_id: int, request: Request):
+    body = await request.json() if (await request.body()) else {}
+    admin_name = (body.get("admin_name") or "miw").strip()
+    approved_by = (body.get("approved_by") or admin_name or "web-admin").strip()
+    res = await asyncio.to_thread(approve_order_draft, order_id, admin_name, approved_by, body)
+    return res
+
+
+@app.post("/api/orders/draft/{order_id}/cancel")
+async def api_cancel_order_draft(order_id: int, request: Request):
+    body = await request.json() if (await request.body()) else {}
+    cancelled_by = (body.get("cancelled_by") or "web-admin").strip()
+    res = await asyncio.to_thread(cancel_order_draft, order_id, cancelled_by)
+    return res
+
+
+@app.post("/api/orders/draft-from-psid/{psid}")
+async def api_create_draft_from_psid(psid: str, push_office: bool = True):
+    conv = get_conversation(psid) or {"customer_name": "ลูกค้า", "branch": "ONLINE", "ad_name": ""}
+    msgs = get_messages(psid, limit=40)
+    if not msgs:
+        raise HTTPException(status_code=404, detail="No messages found for this PSID")
+    order = await asyncio.to_thread(
+        extract_order_from_chat,
+        psid,
+        conv.get("customer_name") or "ลูกค้า",
+        msgs,
+        conv.get("branch") or "ONLINE",
+        conv.get("ad_name") or "",
+    )
+    order["draft_status"] = "DRAFT"
+    order["telegram_sent"] = False
+    oid = save_order(order)
+    order["id"] = oid
+    if push_office:
+        await asyncio.to_thread(send_order_draft_to_office, order)
+    return {"ok": True, "order_id": oid, "order": order}
+
+
+@app.post("/tg-webhook")
+async def telegram_bot_webhook(request: Request):
+    """Handle Telegram Inline Keyboard button taps (1-tap Approve -> jeans around 2 / Cancel)."""
+    import requests as _req
+
+    try:
+        update = await request.json()
+    except Exception:
+        return {"ok": True}
+
+    cb = update.get("callback_query")
+    if not cb:
+        return {"ok": True}
+
+    cb_id = cb.get("id")
+    data = (cb.get("data") or "").strip()
+    sender = cb.get("from") or {}
+    who = sender.get("first_name") or sender.get("username") or "admin"
+    bot_token = os.getenv("TELEGRAM_BOT_TOKEN", "")
+
+    toast_text = "ดำเนินการเรียบร้อย"
+    if data.startswith("approve_draft:"):
+        parts = data.split(":")
+        oid = int(parts[1]) if len(parts) > 1 and parts[1].isdigit() else 0
+        adm = parts[2] if len(parts) > 2 else "miw"
+        res = await asyncio.to_thread(approve_order_draft, oid, adm, who, None)
+        if res.get("ok"):
+            toast_text = f"✅ ส่งเข้า jeans around 2 แล้ว! (บิล #{res.get('bill_no')})"
+        else:
+            toast_text = f"⚠️ {res.get('error', 'ไม่สามารถส่งได้')}"
+    elif data.startswith("cancel_draft:"):
+        parts = data.split(":")
+        oid = int(parts[1]) if len(parts) > 1 and parts[1].isdigit() else 0
+        res = await asyncio.to_thread(cancel_order_draft, oid, who)
+        toast_text = "❌ ยกเลิกบิลร่างแล้ว" if res.get("ok") else f"⚠️ {res.get('error', 'ยกเลิกไม่สำเร็จ')}"
+
+    if bot_token and cb_id:
+        try:
+            await asyncio.to_thread(
+                _req.post,
+                f"https://api.telegram.org/bot{bot_token}/answerCallbackQuery",
+                json={"callback_query_id": cb_id, "text": toast_text[:190], "show_alert": False},
+                timeout=8,
+            )
+        except Exception:
+            pass
+    return {"ok": True}
+
+
+@app.post("/api/telegram/register-webhook")
+async def api_register_telegram_webhook():
+    import requests as _req
+
+    tok = os.getenv("TELEGRAM_BOT_TOKEN", "")
+    if not tok:
+        return {"ok": False, "error": "Missing TELEGRAM_BOT_TOKEN"}
+    base_url = (os.getenv("PUBLIC_BASE_URL", "https://jeans-finance-os.onrender.com") or "https://jeans-finance-os.onrender.com").rstrip("/")
+    wh_url = f"{base_url}/chatbot/tg-webhook"
+    r = await asyncio.to_thread(
+        _req.post,
+        f"https://api.telegram.org/bot{tok}/setWebhook",
+        json={"url": wh_url, "allowed_updates": ["callback_query", "message"]},
+        timeout=10,
+    )
+    return {"ok": r.status_code == 200, "webhook_url": wh_url, "telegram": r.json() if r.text else {}}
 
 
 _META_ADS_CACHE: Dict[int, Dict[str, Any]] = {}

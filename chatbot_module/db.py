@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 import sqlite3
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
@@ -226,6 +227,21 @@ def init_db() -> None:
             );
             """
         )
+
+        # Safe additive migrations for Order Draft Approval workflow
+        order_cols = {r[1] for r in conn.execute("PRAGMA table_info(orders)").fetchall()}
+        for col_name, col_def in (
+            ("zipcode", "TEXT DEFAULT ''"),
+            ("is_returning", "INTEGER DEFAULT 0"),
+            ("admin_name", "TEXT DEFAULT 'miw'"),
+            ("draft_status", "TEXT DEFAULT 'DRAFT'"),
+            ("tg_draft_msg_id", "TEXT DEFAULT ''"),
+            ("approved_by", "TEXT DEFAULT ''"),
+            ("approved_at", "TEXT DEFAULT ''"),
+            ("bill_no", "INTEGER DEFAULT 0"),
+        ):
+            if col_name not in order_cols:
+                conn.execute(f"ALTER TABLE orders ADD COLUMN {col_name} {col_def}")
 
         env_model = os.getenv("GEMINI_MODEL", "gemini-2.5-flash").strip()
         if env_model in ("gemini-3.8-flash", "gemini-3-flash-preview", "gemini-3.1-flash-lite"):
@@ -502,9 +518,10 @@ def save_order(order: Dict[str, Any]) -> int:
         cur = conn.execute(
             """
             INSERT INTO orders (
-                psid, fb_name, recipient_name, phone, address, items,
-                payment_method, amount, branch, ad_name, telegram_sent, raw_summary, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                psid, fb_name, recipient_name, phone, address, zipcode, items,
+                payment_method, amount, branch, ad_name, telegram_sent, raw_summary,
+                is_returning, admin_name, draft_status, tg_draft_msg_id, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 order["psid"],
@@ -512,6 +529,7 @@ def save_order(order: Dict[str, Any]) -> int:
                 order.get("recipient_name", "ลูกค้า"),
                 order.get("phone", ""),
                 order.get("address", ""),
+                order.get("zipcode", ""),
                 order.get("items", "XRP53"),
                 order.get("payment_method", "ปลายทาง"),
                 int(order.get("amount", 1290)),
@@ -519,10 +537,68 @@ def save_order(order: Dict[str, Any]) -> int:
                 order.get("ad_name", ""),
                 1 if order.get("telegram_sent") else 0,
                 order.get("raw_summary", ""),
+                1 if order.get("is_returning") else 0,
+                order.get("admin_name", "miw"),
+                order.get("draft_status", "APPROVED" if order.get("telegram_sent") else "DRAFT"),
+                str(order.get("tg_draft_msg_id", "")),
                 utc_now_iso(),
             ),
         )
         return cur.lastrowid
+
+
+def get_order_by_id(order_id: int) -> Optional[Dict[str, Any]]:
+    with get_conn() as conn:
+        row = conn.execute("SELECT * FROM orders WHERE id = ?", (int(order_id),)).fetchone()
+        return dict(row) if row else None
+
+
+def list_order_drafts(limit: int = 50, status: Optional[str] = None) -> List[Dict[str, Any]]:
+    with get_conn() as conn:
+        if status:
+            rows = conn.execute(
+                "SELECT * FROM orders WHERE draft_status = ? ORDER BY id DESC LIMIT ?",
+                (status, limit),
+            ).fetchall()
+        else:
+            rows = conn.execute("SELECT * FROM orders ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
+        return [dict(r) for r in rows]
+
+
+def check_is_returning_customer(psid: str = "", phone: str = "", fb_name: str = "") -> bool:
+    clean_phone = re.sub(r"\D", "", phone or "")
+    with get_conn() as conn:
+        if psid:
+            r = conn.execute("SELECT COUNT(*) FROM orders WHERE psid = ? AND draft_status = 'APPROVED'", (psid,)).fetchone()
+            if r and r[0] > 0:
+                return True
+        if clean_phone and len(clean_phone) >= 9:
+            r = conn.execute(
+                "SELECT COUNT(*) FROM customers_crm WHERE REPLACE(REPLACE(phone, '-', ''), ' ', '') = ?",
+                (clean_phone,),
+            ).fetchone()
+            if r and r[0] > 0:
+                return True
+        if fb_name and fb_name != "ลูกค้า":
+            r = conn.execute("SELECT COUNT(*) FROM customers_crm WHERE fb_name = ?", (fb_name,)).fetchone()
+            if r and r[0] > 0:
+                return True
+    return False
+
+
+def get_next_daily_bill_no() -> int:
+    bkk_today = (datetime.now(timezone.utc) + timedelta(hours=7)).strftime("%Y-%m-%d")
+    with get_conn() as conn:
+        row = conn.execute(
+            """
+            SELECT MAX(bill_no), COUNT(*) FROM orders
+            WHERE draft_status = 'APPROVED' AND substr(approved_at, 1, 10) = ?
+            """,
+            (bkk_today,),
+        ).fetchone()
+        max_no = int(row[0] or 0) if row else 0
+        cnt = int(row[1] or 0) if row else 0
+        return max(max_no, cnt) + 1
 
 
 def list_orders(limit: int = 50) -> List[Dict[str, Any]]:

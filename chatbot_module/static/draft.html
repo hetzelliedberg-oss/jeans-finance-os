@@ -1,0 +1,349 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+<title>อนุมัติร่างออเดอร์ 5 วิ — Jeans Around</title>
+<style>
+  :root {
+    --bg: #0f172a; --card: #1e293b; --border: #334155; --text: #f8fafc; --muted: #94a3b8;
+    --green: #10b981; --green-d: #059669; --blue: #3b82f6; --amber: #f59e0b; --red: #ef4444;
+  }
+  * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+  body { margin: 0; background: var(--bg); color: var(--text); padding: 12px; padding-bottom: 48px; }
+  .wrap { max-width: 680px; margin: 0 auto; }
+  .topbar { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 12px; flex-wrap: wrap; }
+  .title { font-size: 18px; font-weight: 700; display: flex; align-items: center; gap: 6px; }
+  .badge { font-size: 12px; padding: 3px 9px; border-radius: 999px; font-weight: 700; }
+  .badge-draft { background: #f59e0b22; color: #fbbf24; border: 1px solid #f59e0b55; }
+  .badge-approved { background: #10b98122; color: #34d399; border: 1px solid #10b98155; }
+  .badge-cancelled { background: #ef444422; color: #f87171; border: 1px solid #ef444455; }
+  .card { background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 14px; margin-bottom: 12px; }
+  .label { font-size: 12px; color: var(--muted); margin-bottom: 4px; display: block; font-weight: 600; }
+  input, textarea {
+    width: 100%; background: #0b1220; color: var(--text); border: 1px solid var(--border);
+    border-radius: 10px; padding: 10px 12px; font-size: 15px; outline: none;
+  }
+  input:focus, textarea:focus { border-color: var(--blue); }
+  textarea { min-height: 70px; resize: vertical; }
+  .row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .field { margin-bottom: 10px; }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+  .chip {
+    background: #0b1220; color: #cbd5e1; border: 1px solid var(--border); border-radius: 999px;
+    padding: 6px 12px; font-size: 13px; font-weight: 600; cursor: pointer;
+  }
+  .chip.active { background: var(--blue); color: #fff; border-color: var(--blue); }
+  .chip.amber.active { background: var(--amber); color: #0f172a; border-color: var(--amber); }
+  .preview {
+    background: #020617; border: 1px dashed #475569; border-radius: 10px; padding: 12px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13.5px;
+    white-space: pre-wrap; line-height: 1.5; color: #e2e8f0;
+  }
+  .btn {
+    width: 100%; border: none; border-radius: 12px; padding: 14px; font-size: 16px;
+    font-weight: 700; cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 8px;
+  }
+  .btn:disabled { opacity: 0.55; cursor: not-allowed; }
+  .btn-approve { background: var(--green); color: #052e16; }
+  .btn-approve:hover:not(:disabled) { background: #34d399; }
+  .btn-copy { background: var(--blue); color: #fff; }
+  .btn-cancel { background: transparent; color: #f87171; border: 1px solid #ef444466; padding: 10px; font-size: 14px; }
+  .btn-sm { width: auto; padding: 7px 12px; font-size: 13px; border-radius: 10px; background: #334155; color: #fff; }
+  .actions { display: grid; gap: 8px; margin-top: 10px; }
+  .toast {
+    position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%);
+    background: #10b981; color: #052e16; padding: 10px 18px; border-radius: 999px;
+    font-weight: 700; font-size: 14px; display: none; z-index: 99; box-shadow: 0 8px 24px #0008;
+  }
+  .draft-item {
+    display: flex; justify-content: space-between; align-items: center; gap: 10px;
+    padding: 10px 12px; border-radius: 10px; background: #0b1220; border: 1px solid var(--border);
+    margin-bottom: 8px; cursor: pointer; text-decoration: none; color: var(--text);
+  }
+  .draft-item:hover { border-color: var(--blue); }
+  .muted { color: var(--muted); font-size: 12.5px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="topbar">
+    <div class="title">🧾 ร่างออเดอร์ 5 วิ <span id="statusBadge" class="badge badge-draft">LOADING</span></div>
+    <div style="display:flex;gap:6px;">
+      <button class="btn btn-sm" onclick="showQueue()">📋 คิวบิลร่าง</button>
+      <a class="btn btn-sm" style="text-decoration:none;" href="/chatbot/mobile">📱 แชท</a>
+    </div>
+  </div>
+
+  <div id="queueView" class="card" style="display:none;">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
+      <b>คิวบิลร่างล่าสุด (คลิกเพื่อตรวจ/ส่ง)</b>
+      <button class="btn btn-sm" onclick="loadQueue()">🔄 รีเฟรช</button>
+    </div>
+    <div id="queueList" class="muted">กำลังโหลด...</div>
+  </div>
+
+  <div id="editorView" style="display:none;">
+    <div class="card">
+      <div class="row2">
+        <div class="field">
+          <label class="label">จำนวน / รหัส / ไซส์</label>
+          <input id="fItems" placeholder="เช่น XRP66/4XL" oninput="renderPreview()" />
+        </div>
+        <div class="field">
+          <label class="label">ยอดเงิน (บาท)</label>
+          <input id="fAmount" type="number" placeholder="1290" oninput="renderPreview()" />
+        </div>
+      </div>
+
+      <div class="field">
+        <label class="label">วิธีชำระเงิน & ราคาด่วน</label>
+        <div class="chips" id="pmChips">
+          <button type="button" class="chip" data-pm="ปลายทาง" onclick="setPM('ปลายทาง')">📦 ปลายทาง (COD)</button>
+          <button type="button" class="chip" data-pm="โอน" onclick="setPM('โอน')">💸 โอน</button>
+          <button type="button" class="chip amber" id="retChip" onclick="toggleReturning()">🌟 ลูกค้าเก่า**</button>
+        </div>
+        <div class="chips">
+          <button type="button" class="chip" onclick="setAmt(999)">999</button>
+          <button type="button" class="chip" onclick="setAmt(1090)">1,090</button>
+          <button type="button" class="chip" onclick="setAmt(1190)">1,190</button>
+          <button type="button" class="chip" onclick="setAmt(1290)">1,290</button>
+          <button type="button" class="chip" onclick="setAmt(1999)">1,999</button>
+          <button type="button" class="chip" onclick="setAmt(2100)">2,100</button>
+          <button type="button" class="chip" onclick="setAmt(2400)">2,400</button>
+        </div>
+      </div>
+
+      <div class="row2">
+        <div class="field">
+          <label class="label">ชื่อผู้รับ</label>
+          <input id="fName" oninput="renderPreview()" />
+        </div>
+        <div class="field">
+          <label class="label">เบอร์โทร</label>
+          <input id="fPhone" oninput="renderPreview()" />
+        </div>
+      </div>
+
+      <div class="field">
+        <label class="label">ที่อยู่จัดส่ง</label>
+        <textarea id="fAddr" oninput="renderPreview()"></textarea>
+      </div>
+
+      <div class="row2">
+        <div class="field">
+          <label class="label">รหัสไปรษณีย์ (5 หลัก)</label>
+          <input id="fZip" maxlength="5" placeholder="เช่น 70110" oninput="renderPreview()" />
+        </div>
+        <div class="field">
+          <label class="label">ชื่อ Facebook</label>
+          <input id="fFb" oninput="renderPreview()" />
+        </div>
+      </div>
+
+      <div class="row2">
+        <div class="field">
+          <label class="label">แอดมิน (admin :)</label>
+          <input id="fAdmin" value="miw" oninput="renderPreview()" />
+          <div class="chips">
+            <button type="button" class="chip" onclick="setAdmin('miw')">miw</button>
+            <button type="button" class="chip" onclick="setAdmin('som')">som</button>
+            <button type="button" class="chip" onclick="setAdmin('son')">son</button>
+            <button type="button" class="chip" onclick="setAdmin('boss')">boss</button>
+          </div>
+        </div>
+        <div class="field">
+          <label class="label">เลขรันบิล (เว้นว่าง = รันอัตโนมัติ)</label>
+          <input id="fBillNo" type="number" placeholder="อัตโนมัติ" oninput="renderPreview()" />
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <label class="label">ตัวอย่างก้อนออเดอร์ที่จะส่งเข้า Telegram (jeans around 2)</label>
+      <div id="previewBox" class="preview"></div>
+      <div class="actions">
+        <button id="btnApprove" class="btn btn-approve" onclick="approveOrder()">🚀 อนุมัติ → ส่งเข้า jeans around 2 ทันที</button>
+        <button class="btn btn-copy" onclick="copyBlock()">📋 Copy ก้อนออเดอร์ (วางแชทลูกค้า)</button>
+        <button id="btnCancel" class="btn btn-cancel" onclick="cancelOrder()">❌ ยกเลิกบิลร่างนี้</button>
+      </div>
+    </div>
+  </div>
+</div>
+<div id="toast" class="toast"></div>
+
+<script>
+const BASE = location.pathname.startsWith('/chatbot') ? '/chatbot' : '';
+let currentId = null;
+let paymentMethod = 'ปลายทาง';
+let isReturning = false;
+
+function toast(msg, isErr=false) {
+  const el = document.getElementById('toast');
+  el.textContent = msg;
+  el.style.background = isErr ? '#ef4444' : '#10b981';
+  el.style.color = isErr ? '#fff' : '#052e16';
+  el.style.display = 'block';
+  setTimeout(() => el.style.display = 'none', 2800);
+}
+
+function setPM(pm) {
+  paymentMethod = pm;
+  document.querySelectorAll('#pmChips [data-pm]').forEach(b => b.classList.toggle('active', b.dataset.pm === pm));
+  renderPreview();
+}
+function toggleReturning() {
+  isReturning = !isReturning;
+  document.getElementById('retChip').classList.toggle('active', isReturning);
+  renderPreview();
+}
+function setAmt(v) { document.getElementById('fAmount').value = v; renderPreview(); }
+function setAdmin(a) { document.getElementById('fAdmin').value = a; renderPreview(); }
+
+function buildPreviewText() {
+  const billNo = document.getElementById('fBillNo').value.trim();
+  const items = document.getElementById('fItems').value.trim() || 'รอระบุรุ่น/ไซส์';
+  const amt = document.getElementById('fAmount').value.trim();
+  const name = document.getElementById('fName').value.trim();
+  const addr = document.getElementById('fAddr').value.trim();
+  const zip = document.getElementById('fZip').value.trim();
+  const phone = document.getElementById('fPhone').value.trim();
+  const fb = document.getElementById('fFb').value.trim();
+  const adm = document.getElementById('fAdmin').value.trim() || 'miw';
+
+  const hdr = [];
+  if (billNo) hdr.push(`${billNo}.`);
+  if (isReturning) hdr.push('ลูกค้าเก่า**');
+  const top = hdr.length ? hdr.join(' ') + '\n\n' : '';
+  const tr = paymentMethod === 'โอน' ? `โอน : ${amt}` : 'โอน :';
+  const cod = paymentMethod === 'ปลายทาง' ? `ปลายทาง : ${amt}` : 'ปลายทาง :';
+
+  return `${top}สรุปออเดอร์การสั่งซื้อ\nจำนวน : ${items}\n${tr}\n${cod}\nชื่อ : ${name}\nที่อยู่ : ${addr}\nรหัส : ${zip}\nเบอร์ : ${phone}\nfacebook : ${fb}\nadmin : ${adm}\nเพจ : Jeans around ยีนส์แฟชั่นพร้อมส่ง`;
+}
+
+function renderPreview() {
+  document.getElementById('previewBox').textContent = buildPreviewText();
+}
+
+function setBadge(status) {
+  const b = document.getElementById('statusBadge');
+  b.className = 'badge ' + (status === 'APPROVED' ? 'badge-approved' : status === 'CANCELLED' ? 'badge-cancelled' : 'badge-draft');
+  b.textContent = status === 'APPROVED' ? '✅ ส่งเข้าห้องหลักแล้ว' : status === 'CANCELLED' ? '❌ ยกเลิกแล้ว' : '📝 รอตรวจอนุมัติ';
+  const done = status === 'APPROVED';
+  document.getElementById('btnApprove').disabled = done;
+  document.getElementById('btnCancel').disabled = done || status === 'CANCELLED';
+}
+
+async function loadDraft(id) {
+  currentId = id;
+  document.getElementById('queueView').style.display = 'none';
+  document.getElementById('editorView').style.display = 'block';
+  const r = await fetch(`${BASE}/api/orders/draft/${id}`);
+  if (!r.ok) { toast('ไม่พบบิลร่าง #' + id, true); return showQueue(); }
+  const d = await r.json();
+  document.getElementById('fItems').value = d.items || '';
+  document.getElementById('fAmount').value = d.amount || 1290;
+  document.getElementById('fName').value = d.recipient_name || '';
+  document.getElementById('fPhone').value = d.phone || '';
+  document.getElementById('fAddr').value = d.address || '';
+  document.getElementById('fZip').value = d.zipcode || '';
+  document.getElementById('fFb').value = d.fb_name || '';
+  document.getElementById('fAdmin').value = d.admin_name || 'miw';
+  document.getElementById('fBillNo').value = d.bill_no ? d.bill_no : '';
+  isReturning = !!d.is_returning;
+  document.getElementById('retChip').classList.toggle('active', isReturning);
+  setPM(d.payment_method === 'โอน' ? 'โอน' : 'ปลายทาง');
+  setBadge(d.draft_status || 'DRAFT');
+  renderPreview();
+}
+
+async function showQueue() {
+  document.getElementById('editorView').style.display = 'none';
+  document.getElementById('queueView').style.display = 'block';
+  document.getElementById('statusBadge').textContent = 'QUEUE';
+  document.getElementById('statusBadge').className = 'badge badge-draft';
+  await loadQueue();
+}
+
+async function loadQueue() {
+  const el = document.getElementById('queueList');
+  el.innerHTML = 'กำลังโหลด...';
+  const r = await fetch(`${BASE}/api/orders/drafts?limit=40`);
+  const j = await r.json();
+  const rows = j.drafts || [];
+  if (!rows.length) { el.innerHTML = '<div class="muted">ยังไม่มีบิลร่างในระบบ</div>'; return; }
+  el.innerHTML = rows.map(o => {
+    const st = o.draft_status === 'APPROVED' ? '✅ ส่งแล้ว' : o.draft_status === 'CANCELLED' ? '❌ ยกเลิก' : '📝 รออนุมัติ';
+    return `<a class="draft-item" href="${BASE}/draft/${o.id}" onclick="event.preventDefault(); history.pushState({},'','${BASE}/draft/${o.id}'); loadDraft(${o.id});">
+      <div>
+        <div><b>#${o.id} ${o.recipient_name || o.fb_name}</b> ${o.is_returning ? '🌟' : ''}</div>
+        <div class="muted">${o.items} | ${o.payment_method} ${o.amount}฿ | ${o.phone || '-'}</div>
+      </div>
+      <div class="badge ${o.draft_status === 'APPROVED' ? 'badge-approved' : o.draft_status === 'CANCELLED' ? 'badge-cancelled' : 'badge-draft'}">${st}</div>
+    </a>`;
+  }).join('');
+}
+
+async function approveOrder() {
+  if (!currentId) return;
+  const btn = document.getElementById('btnApprove');
+  btn.disabled = true;
+  btn.textContent = '⏳ กำลังส่งเข้า jeans around 2...';
+  const payload = {
+    items: document.getElementById('fItems').value.trim(),
+    amount: parseInt(document.getElementById('fAmount').value || '0', 10),
+    payment_method: paymentMethod,
+    recipient_name: document.getElementById('fName').value.trim(),
+    phone: document.getElementById('fPhone').value.trim(),
+    address: document.getElementById('fAddr').value.trim(),
+    zipcode: document.getElementById('fZip').value.trim(),
+    fb_name: document.getElementById('fFb').value.trim(),
+    admin_name: document.getElementById('fAdmin').value.trim() || 'miw',
+    is_returning: isReturning,
+    bill_no: parseInt(document.getElementById('fBillNo').value || '0', 10) || 0,
+    approved_by: document.getElementById('fAdmin').value.trim() || 'web-admin',
+  };
+  const r = await fetch(`${BASE}/api/orders/draft/${currentId}/approve`, {
+    method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(payload)
+  });
+  const j = await r.json();
+  if (j.ok) {
+    document.getElementById('fBillNo').value = j.bill_no;
+    setBadge('APPROVED');
+    renderPreview();
+    toast(`✅ ส่งเข้า jeans around 2 เรียบร้อย! (บิล #${j.bill_no})`);
+  } else {
+    btn.disabled = false;
+    toast('❌ ' + (j.error || 'ส่งไม่สำเร็จ'), true);
+  }
+  btn.textContent = '🚀 อนุมัติ → ส่งเข้า jeans around 2 ทันที';
+}
+
+async function cancelOrder() {
+  if (!currentId || !confirm('ยืนยันยกเลิกบิลร่างนี้?')) return;
+  const r = await fetch(`${BASE}/api/orders/draft/${currentId}/cancel`, {
+    method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({cancelled_by: document.getElementById('fAdmin').value.trim() || 'web-admin'})
+  });
+  const j = await r.json();
+  if (j.ok) { setBadge('CANCELLED'); toast('❌ ยกเลิกบิลร่างเรียบร้อย'); }
+  else toast('❌ ' + (j.error || 'ยกเลิกไม่สำเร็จ'), true);
+}
+
+async function copyBlock() {
+  const txt = buildPreviewText();
+  try {
+    await navigator.clipboard.writeText(txt);
+    toast('📋 ก๊อปปี้ก้อนออเดอร์แล้ว!');
+  } catch {
+    const ta = document.createElement('textarea'); ta.value = txt; document.body.appendChild(ta); ta.select();
+    document.execCommand('copy'); ta.remove(); toast('📋 ก๊อปปี้ก้อนออเดอร์แล้ว!');
+  }
+}
+
+const m = location.pathname.match(/\/draft\/(\d+)/);
+if (m) loadDraft(parseInt(m[1], 10));
+else showQueue();
+</script>
+</body>
+</html>
