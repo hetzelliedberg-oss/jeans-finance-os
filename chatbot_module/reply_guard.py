@@ -23,6 +23,8 @@ _THAI_BAD_PRICE = re.compile(r"(?:เก้าสิบเก้า|ห้าส
 _HYPE_WORDS = re.compile(r"ลดกระหน่ำ|เซลล์กระหน่ำ|ลดจุกๆ|ลดราคาถล่มทลาย")
 _SHIRT_OOS_UPSELL = re.compile(r"(?:รับ|เพิ่ม|จับ|คู่|เซ็ต|เซต|แถม|พ่วง).{0,14}เสื้อ|เสื้อ(?:เข้าเซ็ต|เข้าเซต|เข้าชุด|ใส่คู่|ยืด)|เพิ่มแค่\s*300")
 _FAKE_PHOTO = re.compile(r"ส่งรูป(?:งานจริง|สินค้า|เพิ่มเติม|ให้ดู|ทรง|สี).{0,20}(?:ให้ดู|เลย|นะคะ|ค่ะ)|สนใจดูรูป.{0,20}เพิ่มเติม")
+_UNAUTH_DISCOUNT = re.compile(r"จัดราคาพิเศษ|ให้ราคาพิเศษ|ลดพิเศษให้|ลดให้เลย|ราคาพิเศษ.{0,12}ให้เลย|1,?998", re.I)
+_SKU_CODE_RE = re.compile(r"\b(?:XRP|AR|JA)\d{2,3}\b", re.I)
 
 
 def _dt(s: Any) -> Optional[datetime]:
@@ -58,8 +60,16 @@ def guard_bubbles(messages: List[Dict[str, Any]], bubbles: List[str]) -> Tuple[L
     prev_bot = {re.sub(r"\s+", "", m.get("text") or "") for m in (messages or [])[-14:] if m.get("sender_role") == "bot"}
     mixed = bool(_LONG.search(recent) and _SHORT.search(recent))
     has_multi_color = bool(MULTI_COLOR_RE.search(chat_cur))
+    seen_skus = {s.upper() for s in _SKU_CODE_RE.findall(chat_cur)}
     out: List[str] = []
     for b in bubbles or []:
+        if _UNAUTH_DISCOUNT.search(b):
+            reasons.append("drop:unauthorized_discount")
+            continue
+        b_skus = {s.upper() for s in _SKU_CODE_RE.findall(b)}
+        if b_skus and seen_skus and not b_skus.issubset(seen_skus):
+            reasons.append("drop:unseen_sku_hallucination")
+            continue
         if _DISCLOSE.search(b):
             reasons.append("drop:ai_disclosure")
             continue
