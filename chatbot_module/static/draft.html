@@ -426,7 +426,7 @@ async function scanReadyChats() {
   btn.disabled = true;
   btn.textContent = '⏳ กำลังสแกนแชท FB...';
   try {
-    const r = await fetch(`${BASE}/api/orders/scan-ready?limit=50&push_office=false`, { method: 'POST' });
+    const r = await fetch(`${BASE}/api/orders/scan-ready?limit=50&push_office=true`, { method: 'POST' });
     const j = await r.json();
     toast(`✅ สแกน ${j.scanned || 0} แชท — เจอบิลร่างใหม่ ${j.created_count || 0} บิล!`);
     await loadQueue();

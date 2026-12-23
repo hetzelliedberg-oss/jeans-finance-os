@@ -65,10 +65,12 @@ def format_shop_order_block(
         zipcode, address = extract_zipcode_and_clean_address(address)
 
     phone_fmt = format_phone_thai(order.get("phone") or "")
-    fb_name = (order.get("fb_name") or "ลูกค้า").strip()
-    recipient_name = (order.get("recipient_name") or fb_name).strip()
-    items = (order.get("items") or "รอระบุรุ่น/ไซส์").strip()
-    adm = (admin_name or order.get("admin_name") or "miw").strip()
+    fb_name = (order.get("fb_name") or "").strip()
+    recipient_name = (order.get("recipient_name") or "").strip()
+    items = (order.get("items") or "").strip()
+    if items in ("ยีนส์ปักฉลุ/รอระบุไซส์", "รอระบุรุ่น/ไซส์", "รอระบุไซส์"):
+        items = ""
+    adm = (admin_name or order.get("admin_name") or "").strip()
     is_ret = bool(order.get("is_returning"))
 
     header_parts = []
@@ -99,25 +101,30 @@ def format_shop_order_block(
 
 
 def format_customer_chat_summary(order: Dict[str, Any]) -> str:
-    """Clean customer-facing order confirmation block to send directly into the customer's FB/IG chat."""
+    """Strict fact-data order summary block sent directly into the customer's FB chat (blank if missing, zero guessing)."""
     amt = int(order.get("amount") or 0)
-    pm = (order.get("payment_method") or "ปลายทาง").strip()
-    pay_line = f"โอนชำระ : {amt:,} บาท (ส่งฟรี EMS)" if pm == "โอน" else f"เก็บเงินปลายทาง : {amt:,} บาท (ส่งฟรี EMS ไม่บวกเพิ่ม)"
+    pm = (order.get("payment_method") or "").strip()
+    transfer_line = f"โอน : {amt}" if pm == "โอน" and amt > 0 else "โอน :"
+    cod_line = f"ปลายทาง : {amt}" if pm == "ปลายทาง" and amt > 0 else "ปลายทาง :"
     zipcode = (order.get("zipcode") or "").strip()
     address = (order.get("address") or "").strip()
     if not zipcode and address:
         zipcode, address = extract_zipcode_and_clean_address(address)
     phone_fmt = format_phone_thai(order.get("phone") or "")
-    recipient_name = (order.get("recipient_name") or order.get("fb_name") or "ลูกค้า").strip()
+    recipient_name = (order.get("recipient_name") or "").strip()
     items = (order.get("items") or "").strip()
+    if items in ("ยีนส์ปักฉลุ/รอระบุไซส์", "รอระบุรุ่น/ไซส์", "รอระบุไซส์"):
+        items = ""
     return (
-        f"สรุปออเดอร์การสั่งซื้อค่ะ 🙏\n"
-        f"รายการ : {items}\n"
-        f"{pay_line}\n"
-        f"ชื่อผู้รับ : {recipient_name}\n"
-        f"ที่อยู่ : {address} {zipcode}\n"
-        f"เบอร์โทร : {phone_fmt}\n\n"
-        f"รบกวนพี่ตรวจสอบรุ่น ไซส์ และที่อยู่จัดส่งให้หนูอีกทีนะคะ ถ้าถูกต้องครบถ้วนเตรียมแพ็กจัดส่งฟรี EMS ให้เลยค่า ❤️"
+        f"สรุปออเดอร์การสั่งซื้อ\n"
+        f"จำนวน : {items}\n"
+        f"{transfer_line}\n"
+        f"{cod_line}\n"
+        f"ชื่อ : {recipient_name}\n"
+        f"ที่อยู่ : {address}\n"
+        f"รหัส : {zipcode}\n"
+        f"เบอร์ : {phone_fmt}\n\n"
+        f"รบกวนพี่ตรวจสอบรายละเอียดให้หนูอีกทีนะคะ ถ้าถูกต้องครบถ้วนเตรียมแพ็กจัดส่งฟรี EMS ให้เลยค่า 🙏"
     )
 
 
@@ -145,9 +152,9 @@ def extract_order_from_image_or_text(
         "phone": "",
         "address": (raw_text or "").strip(),
         "zipcode": "",
-        "items": "รอระบุรุ่น/ไซส์",
-        "payment_method": "โอน" if "โอน" in (raw_text or "") else "ปลายทาง",
-        "amount": 1290,
+        "items": "",
+        "payment_method": "โอน" if "โอน" in (raw_text or "") else ("ปลายทาง" if "ปลายทาง" in (raw_text or "") else ""),
+        "amount": 0,
         "branch": ch,
         "ad_name": f"{ch}_UPLOAD",
         "is_returning": False,
@@ -164,15 +171,16 @@ def extract_order_from_image_or_text(
     if keys and (image_b64 or (raw_text and raw_text.strip())):
         prompt = (
             "คุณคือระบบแกะออเดอร์ร้าน Jeans Around จากรูปภาพ (แคปแชท IG / รูปที่อยู่ / สลิปโอนเงิน) และ/หรือข้อความ\n"
-            "จงสกัดข้อมูลเป็น JSON เท่านั้น ห้ามมั่วข้อมูลที่ไม่มีในรูป/ข้อความ:\n"
-            "- items: รหัสสินค้าและไซส์ เช่น XRP66/4XL หรือ XRP70ฟ้า/XL (ถ้าไม่มีให้ใส่ 'รอระบุรุ่น/ไซส์')\n"
-            "- payment_method: 'โอน' (ถ้าเห็นสลิปโอนเงิน/คำว่าโอน) หรือ 'ปลายทาง'\n"
-            "- amount: ยอดเงินตัวเลขจำนวนเต็ม (บาท) เช่น 999, 1090, 1190, 1290, 1999, 2100, 2400 (ถ้าเป็นสลิปให้เอายอดโอนจริงจากสลิป)\n"
-            "- recipient_name: ชื่อ-นามสกุลผู้รับ (แยกจากที่อยู่ให้สะอาด)\n"
-            "- address: ที่อยู่จัดส่งเต็มๆ ตัดชื่อผู้รับ เบอร์โทร และรหัสไปรษณีย์ 5 หลักออก\n"
-            "- zipcode: รหัสไปรษณีย์ 5 หลัก\n"
-            "- phone: เบอร์โทร 10 หลัก รูปแบบ 0XX-XXXXXXX\n"
-            "- fb_name: ชื่อแอคเคานต์ IG หรือชื่อ Facebook ของลูกค้าที่เห็นด้านบนแชท (ถ้าไม่มีให้ใส่ชื่อผู้รับ)\n"
+            "กฎเหล็ก Fact Data: ห้ามเดา ห้ามแต่งข้อมูลเองเด็ดขาด! ถ้าช่องไหนไม่ปรากฏในรูปหรือข้อความ ให้ส่งค่าว่าง \"\" (หรือ 0 สำหรับ amount) เท่านั้น\n"
+            "จงสกัดข้อมูลเป็น JSON:\n"
+            "- items: รหัสสินค้าและไซส์ที่เห็นจริง เช่น XRP66/4XL หรือ XRP70ฟ้า/XL (ถ้าไม่มีให้ส่ง \"\")\n"
+            "- payment_method: 'โอน' (ถ้าเห็นสลิปโอนเงิน/คำว่าโอน) หรือ 'ปลายทาง' (ถ้าเห็นคำว่าปลายทาง/COD) ถ้าไม่ระบุให้ส่ง \"\"\n"
+            "- amount: ยอดเงินตัวเลขจำนวนเต็ม (บาท) ที่เห็นจริงจากสลิปหรือแชท (ถ้าไม่ระบุให้ส่ง 0 ห้ามเดา)\n"
+            "- recipient_name: ชื่อ-นามสกุลผู้รับ (แยกจากที่อยู่ให้สะอาด ถ้าไม่มีส่ง \"\")\n"
+            "- address: ที่อยู่จัดส่งเต็มๆ ตัดชื่อผู้รับ เบอร์โทร และรหัสไปรษณีย์ 5 หลักออก (ถ้าไม่มีส่ง \"\")\n"
+            "- zipcode: รหัสไปรษณีย์ 5 หลัก (ถ้าไม่มีส่ง \"\")\n"
+            "- phone: เบอร์โทร 10 หลัก รูปแบบ 0XX-XXXXXXX (ถ้าไม่มีส่ง \"\")\n"
+            "- fb_name: ชื่อแอคเคานต์ IG หรือชื่อ Facebook ของลูกค้าที่เห็นด้านบนแชท (ถ้าไม่มีส่ง \"\")\n"
         )
         parts: List[Dict[str, Any]] = [{"text": prompt}]
         if raw_text and raw_text.strip():
@@ -223,9 +231,7 @@ def extract_order_from_image_or_text(
         base_order["zipcode"] = zc
         base_order["address"] = clean_a
     if not base_order.get("fb_name"):
-        base_order["fb_name"] = base_order.get("recipient_name") or "ลูกค้า IG"
-    if not base_order.get("recipient_name"):
-        base_order["recipient_name"] = base_order["fb_name"]
+        base_order["fb_name"] = ""
     base_order["is_returning"] = check_is_returning_customer(
         psid="", phone=base_order.get("phone", ""), fb_name=base_order.get("fb_name", "")
     )
@@ -234,7 +240,9 @@ def extract_order_from_image_or_text(
 
 
 def _ai_refine_order_extraction(messages: List[Dict[str, Any]], regex_order: Dict[str, Any]) -> Dict[str, Any]:
-    """Use Gemini 2.5 Flash (fast JSON mode) to cleanly parse messy Thai address/name/SKU/price."""
+    """Use Gemini 2.5 Flash (Vision + Text JSON mode) to cleanly parse messy Thai address/name/SKU/price & customer photos (strict fact data, blank if missing)."""
+    import base64
+
     keys = [
         k.strip()
         for k in (
@@ -248,31 +256,52 @@ def _ai_refine_order_extraction(messages: List[Dict[str, Any]], regex_order: Dic
         return regex_order
 
     convo_lines = []
+    img_urls: List[str] = []
     for m in (messages or [])[-16:]:
         role = "ลูกค้า" if m.get("sender_role") == "customer" else "เพจ"
         txt = (m.get("text") or "").strip()
-        if txt:
+        if not txt:
+            continue
+        if role == "ลูกค้า" and txt.startswith("[IMAGE:") and txt.endswith("]"):
+            u = txt[7:-1].strip()
+            if u.startswith("http"):
+                img_urls.append(u)
+            convo_lines.append("ลูกค้า: [ส่งรูปภาพแนบมา]")
+        else:
             convo_lines.append(f"{role}: {txt[:300]}")
     if not convo_lines:
         return regex_order
 
     prompt = (
-        "สกัดข้อมูลสรุปออเดอร์จากบทสนทนาภาษาไทยนี้เป็น JSON เท่านั้น ห้ามมั่วข้อมูลที่ไม่มีในแชท:\n"
+        "สกัดข้อมูลสรุปออเดอร์จากบทสนทนาและรูปภาพแนบ (ถ้ามี เช่น รูปที่อยู่/สลิปโอนเงิน) เป็น JSON เท่านั้น\n"
+        "กฎเหล็ก Fact Data: ห้ามเดา ห้ามแต่งข้อมูลเองเด็ดขาด! ถ้าไม่มีข้อมูลในแชทหรือรูป ให้ส่งค่าว่าง \"\" หรือ 0 เท่านั้น\n"
         "Fields:\n"
-        "- items: รหัสสินค้าและไซส์ เช่น XRP66/4XL หรือ XRP70ฟ้า/XL (ถ้าไม่มีให้ใช้ค่าเดิม)\n"
-        "- payment_method: 'โอน' หรือ 'ปลายทาง'\n"
-        "- amount: ตัวเลขจำนวนเต็ม (บาท) ที่ตกลงกันจริงในแชท เช่น 999, 1090, 1190, 1290, 1999, 2100, 2400 (ห้ามเอาโปรคู่มาใส่ถ้าลูกค้าสั่ง 1 ตัว)\n"
-        "- recipient_name: ชื่อ-นามสกุลผู้รับ (แยกออกจากที่อยู่ให้สะอาด)\n"
-        "- address: ที่อยู่จัดส่งเต็มๆ โดยตัดชื่อผู้รับ เบอร์โทร และรหัสไปรษณีย์ 5 หลักออก\n"
-        "- zipcode: รหัสไปรษณีย์ 5 หลัก (ถ้ามี)\n"
-        "- phone: เบอร์โทร 10 หลัก เช่น 094-7727924\n\n"
+        "- items: รหัสสินค้าและไซส์ที่ปรากฏจริง เช่น XRP66/4XL หรือ XRP70ฟ้า/XL (ถ้าไม่มีรหัสให้ใส่แค่ไซส์เช่น XL หรือถ้าไม่มีเลยให้ส่ง \"\")\n"
+        "- payment_method: 'โอน' หรือ 'ปลายทาง' (ถ้าไม่ชัดให้ส่ง \"\")\n"
+        "- amount: ตัวเลขจำนวนเต็ม (บาท) ที่ตกลงกันจริงในแชทหรือยอดจริงจากสลิป (ถ้าไม่ได้ตกลงราคาให้ส่ง 0 ห้ามเดา)\n"
+        "- recipient_name: ชื่อ-นามสกุลผู้รับ (แยกออกจากที่อยู่ให้สะอาด ถ้าไม่มีส่ง \"\")\n"
+        "- address: ที่อยู่จัดส่งเต็มๆ โดยตัดชื่อผู้รับ เบอร์โทร และรหัสไปรษณีย์ 5 หลักออก (ถ้าไม่มีส่ง \"\")\n"
+        "- zipcode: รหัสไปรษณีย์ 5 หลัก (ถ้าไม่มีส่ง \"\")\n"
+        "- phone: เบอร์โทร 10 หลัก เช่น 094-7727924 (ถ้าไม่มีส่ง \"\")\n\n"
         f"ค่าเบื้องต้นจาก Regex: {json.dumps({k: regex_order.get(k) for k in ('items', 'payment_method', 'amount', 'recipient_name', 'address', 'zipcode', 'phone')}, ensure_ascii=False)}\n\n"
         "บทสนทนา:\n" + "\n".join(convo_lines)
     )
+    parts: List[Dict[str, Any]] = [{"text": prompt}]
+    for u in img_urls[-2:]:
+        try:
+            ir = requests.get(u, timeout=6)
+            if ir.status_code == 200 and ir.content and len(ir.content) <= 4_500_000:
+                mt = (ir.headers.get("Content-Type") or "image/jpeg").split(";")[0].strip()
+                if not mt.startswith("image/"):
+                    mt = "image/jpeg"
+                parts.append({"inline_data": {"mime_type": mt, "data": base64.b64encode(ir.content).decode()}})
+        except Exception:
+            pass
+
     model = os.getenv("GEMINI_MODEL", "gemini-2.5-flash").strip() or "gemini-2.5-flash"
     payload = {
-        "contents": [{"parts": [{"text": prompt}]}],
-        "generationConfig": {"temperature": 0.0, "responseMimeType": "application/json", "maxOutputTokens": 400},
+        "contents": [{"parts": parts}],
+        "generationConfig": {"temperature": 0.0, "responseMimeType": "application/json", "maxOutputTokens": 450},
     }
     for api_key in keys:
         try:
@@ -280,7 +309,7 @@ def _ai_refine_order_extraction(messages: List[Dict[str, Any]], regex_order: Dic
                 f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
                 params={"key": api_key},
                 json=payload,
-                timeout=7,
+                timeout=12 if len(parts) > 1 else 7,
             )
             if r.status_code != 200:
                 continue
@@ -381,19 +410,12 @@ def extract_order_from_chat(
     non_template_joined = "\n".join(non_template_msgs)
     ad_intro = "\n".join(non_template_msgs[:3])
 
-    # SKUs & Size
+    # SKUs & Size (STRICT FACT DATA: leave blank if not explicitly mentioned — NEVER guess!)
     skus = [re.sub(r"\s+", "", s).upper() for s in SKU_RE.findall(f"{cust_joined}\n{ad_intro}\n{ad_name}")]
     sizes = [re.sub(r"\s+", "", s).upper() for s in SIZE_RE.findall(cust_joined)]
-    if skus:
-        sku_part = "/".join(dict.fromkeys(skus))
-    elif "กระโปรง" in f"{cust_joined} {ad_intro}":
-        sku_part = "กระโปรงปักฉลุ"
-    elif "ขาสั้น" in f"{cust_joined} {ad_intro}":
-        sku_part = "ขาสั้นปักฉลุ"
-    else:
-        sku_part = "ยีนส์ปักฉลุ"
-    size_part = sizes[-1] if sizes else "รอระบุไซส์"
-    items = f"{sku_part}/{size_part}"
+    sku_part = "/".join(dict.fromkeys(skus)) if skus else ""
+    size_part = sizes[-1] if sizes else ""
+    items = f"{sku_part}/{size_part}".strip("/")
 
     # Payment method & amount (grounded ONLY in active-session customer text & non-template admin/ad quotes)
     cleaned_cust_ctx = re.sub(r"ไม่สะดวกโอน|ไม่โอน|โอนหรือปลายทาง", "", "\n".join(cust_texts))
@@ -407,10 +429,11 @@ def extract_order_from_chat(
             "ส่งการชำระเงิน", "โอนชำระ", "แนบสลิป", "ชำระเงินจำนวน", "สลิป",
         ]
     ) or (admin_transfer_cue and has_cust_img and "ปลายทาง" not in cleaned_cust_ctx[-80:])
-    payment_method = "โอน" if is_transfer else "ปลายทาง"
+    is_cod = any(k in cleaned_cust_ctx for k in ["ปลายทาง", "เก็บเงินปลายทาง", "cod", "COD", "จ่ายหน้าบ้าน"])
+    payment_method = "โอน" if is_transfer else ("ปลายทาง" if is_cod else "")
 
     explicit_amount = False
-    amount = 1290
+    amount = 0
     recent_cust_order = "\n".join(cust_texts[-2:])
     cust_explicit_single = bool(re.search(r"(?:1\s*ตัว|ตัวเดียว|รับตัวนี้|เอาตัวนี้|รุ่นนี้|1,290|1290|1,190|1190|1,090|1090|990)", recent_cust_order))
     cust_wants_multi = (not cust_explicit_single) and any(
@@ -829,17 +852,10 @@ def close_and_record_order(
     is_clean_thai = bool(raw_first) and not re.search(r"[A-Za-z0-9]", raw_first) and len(raw_first) <= 12 and raw_first not in ("พี่", "คุณ", "แม่", "เจ้", "เจ๊", "ป้า", "ลูกค้า")
     call_name = f"พี่{raw_first}" if is_clean_thai else "พี่"
     sched = order.get("scheduled_date")
-    needs_size = order.get("items", "").endswith("รอระบุไซส์")
-    first_bubble = f"รับทราบชื่อ-ที่อยู่เรียบร้อยเลยค่ะ{call_name} เดี๋ยวแอดมินออกบิลสรุปยอดให้นะคะ ❤️"
+    summary_bubble = format_customer_chat_summary(order)
+    confirm_bubbles = [summary_bubble]
     if sched:
-        second_bubble = f"บันทึกนัดส่งวันที่ {sched} ให้เรียบร้อยค่ะ ส่งฟรี EMS นะคะ"
-    elif needs_size:
-        second_bubble = "รบกวนพี่แจ้งยืนยันไซส์ (M–4XL) เพิ่มอีกนิดนะคะ เดี๋ยวแพ็กส่งฟรี EMS รอบวันนี้ให้เลย"
-    elif order["payment_method"] == "ปลายทาง":
-        second_bubble = "จัดส่งฟรี EMS 1–2 วันถึงค่ะ เก็บปลายทางแกะเช็กของก่อนจ่ายได้เลย ขอบคุณมากๆ ค่ะ 🙏"
-    else:
-        second_bubble = "เตรียมแพ็กจัดส่งฟรี EMS 1–2 วันถึงเลยนะคะ ขอบคุณมากๆ ที่อุดหนุนค่ะ 🙏"
-    confirm_bubbles = [first_bubble, second_bubble]
+        confirm_bubbles.append(f"บันทึกนัดส่งวันที่ {sched} ให้เรียบร้อยค่ะ ส่งฟรี EMS นะคะ")
     return {"order": order, "confirm_bubbles": confirm_bubbles}
 
 

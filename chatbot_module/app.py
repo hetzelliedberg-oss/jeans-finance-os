@@ -64,6 +64,7 @@ from order_closer import (
     close_and_record_order,
     extract_order_from_chat,
     extract_order_from_image_or_text,
+    format_customer_chat_summary,
     send_order_draft_to_office,
     send_order_summary_to_customer_chat,
     update_order_and_reconfirm,
@@ -1733,7 +1734,7 @@ _PHONE_ANY_RE = re.compile(r"0[689]\d[\-\s]?\d{3}[\-\s]?\d{4}")
 
 
 def _maybe_auto_draft_order(psid: str, customer_name: str, branch: str = "ONLINE", ad_name: str = "") -> Optional[int]:
-    """Silently detect ANY chat (AI-handled OR human-admin-handled) where customer gave phone+address and no bill yet -> push 5-sec Draft Card."""
+    """Detect ANY chat (AI or human admin) where customer sent phone+address OR an address/slip photo -> push Draft Card to Office ลพบุรี AND send summary block into customer's FB chat."""
     now_ts = time.time()
     if now_ts - _AUTO_DRAFT_SEEN.get(psid, 0) < 180:
         return None
@@ -1743,7 +1744,6 @@ def _maybe_auto_draft_order(psid: str, customer_name: str, branch: str = "ONLINE
     if not msgs:
         return None
 
-    # Isolate messages AFTER any previous completed bill
     bill_markers = ("สรุปออเดอร์การสั่งซื้อ", "เปิดบิลแล้ว", "ทำเครื่องหมายคำสั่งซื้อว่าจัดส่งแล้ว", "marked the order as dispatched")
     last_bill_idx = -1
     for i, m in enumerate(msgs):
@@ -1755,7 +1755,21 @@ def _maybe_auto_draft_order(psid: str, customer_name: str, branch: str = "ONLINE
         return None
 
     joined_cust = "\n".join(cust_texts[-8:])
-    if not (_PHONE_ANY_RE.search(joined_cust) and _ADDR_CUE_RE.search(joined_cust)):
+    has_text_addr = bool(_PHONE_ANY_RE.search(joined_cust) and _ADDR_CUE_RE.search(joined_cust))
+
+    # Also check if customer sent a photo of their address or bank slip!
+    has_vision_order_img = False
+    if not has_text_addr:
+        img_urls = [t[7:-1].strip() for t in cust_texts[-4:] if t.startswith("[IMAGE:http") and t.endswith("]")]
+        if img_urls:
+            try:
+                v = analyze_customer_image_with_gemini(img_urls[-1])
+                if v and (v.get("type") in ("ADDRESS", "SLIP")):
+                    has_vision_order_img = True
+            except Exception:
+                pass
+
+    if not (has_text_addr or has_vision_order_img):
         return None
 
     # Dedupe: skip if we already created an order/draft for this PSID within the last 3 hours
@@ -1766,18 +1780,45 @@ def _maybe_auto_draft_order(psid: str, customer_name: str, branch: str = "ONLINE
             return None
 
     order = extract_order_from_chat(psid, customer_name or "ลูกค้า", msgs, branch or "ONLINE", ad_name or "")
+    # Strict fact check: require at least a phone OR address OR amount > 0 before sending
+    if not (order.get("phone") or (order.get("address") and len(order.get("address")) >= 8) or int(order.get("amount") or 0) > 0):
+        return None
+
     order["draft_status"] = "DRAFT"
     order["telegram_sent"] = False
     oid = save_order(order)
     order["id"] = oid
     if not get_bool_setting("dry_run_mode", False):
         send_order_draft_to_office(order)
+        # Also fire the clean fact-data order block directly into the customer's FB chat!
+        if str(psid).isdigit():
+            try:
+                cust_summary = format_customer_chat_summary(order)
+                s_res = meta_client.send_messages(str(psid), [cust_summary])
+                if s_res.get("ok"):
+                    mid = (s_res.get("msg_ids") or [f"draft_sum_{oid}"])[0]
+                    save_message(mid, str(psid), "bot", cust_summary, utc_now_iso())
+            except Exception as e:
+                print(f"[AutoDraft] Send customer chat summary error: {e}")
     return oid
 
 
+@app.post("/api/orders/push-pending-to-office")
+async def api_push_pending_drafts_to_office():
+    """Push any DRAFT orders that haven't been sent to Office ลพบุรี yet."""
+    rows = list_order_drafts(limit=30, status="DRAFT")
+    pushed = []
+    for o in rows:
+        if not o.get("tg_draft_msg_id"):
+            mid = await asyncio.to_thread(send_order_draft_to_office, o)
+            if mid:
+                pushed.append({"id": o["id"], "name": o.get("recipient_name"), "msg_id": mid})
+    return {"ok": True, "pushed_count": len(pushed), "pushed": pushed}
+
+
 @app.post("/api/orders/scan-ready")
-async def api_scan_ready_order_drafts(limit: int = 50, push_office: bool = False):
-    """On-demand scan of latest FB conversations to auto-create drafts for customers who already sent phone+address."""
+async def api_scan_ready_order_drafts(limit: int = 50, push_office: bool = True, send_chat: bool = False):
+    """On-demand scan of latest FB conversations to auto-create drafts (text OR image address/slip) & push to Office ลพบุรี."""
     convs = await asyncio.to_thread(meta_client.fetch_conversations, limit, 15)
     created = []
     for c in convs:
@@ -1793,9 +1834,16 @@ async def api_scan_ready_order_drafts(limit: int = 50, push_office: bool = False
         msgs = []
         for m in raw_msgs:
             fid = (m.get("from") or {}).get("id")
+            role = "admin" if fid == meta_client.page_id else "customer"
+            txt = (m.get("message") or "").strip()
+            atts = (m.get("attachments") or {}).get("data", [])
+            if not txt and atts and role == "customer":
+                u = ((atts[0].get("image_data") or {}).get("url")) or ""
+                if u:
+                    txt = f"[IMAGE:{u}]"
             msgs.append({
-                "sender_role": "admin" if fid == meta_client.page_id else "customer",
-                "text": (m.get("message") or "").strip(),
+                "sender_role": role,
+                "text": txt,
                 "created_at": m.get("created_time") or "",
             })
         bill_markers = ("สรุปออเดอร์การสั่งซื้อ", "เปิดบิลแล้ว", "ทำเครื่องหมายคำสั่งซื้อว่าจัดส่งแล้ว", "marked the order as dispatched")
@@ -1806,8 +1854,15 @@ async def api_scan_ready_order_drafts(limit: int = 50, push_office: bool = False
         active = msgs[last_bill_idx + 1 :] if last_bill_idx >= 0 else msgs
         cust_texts = [m["text"] for m in active if m["sender_role"] == "customer" and m["text"]]
         joined_cust = "\n".join(cust_texts[-8:])
-        if not (_PHONE_ANY_RE.search(joined_cust) and _ADDR_CUE_RE.search(joined_cust)):
+        has_text_addr = bool(_PHONE_ANY_RE.search(joined_cust) and _ADDR_CUE_RE.search(joined_cust))
+        has_img = any(t.startswith("[IMAGE:http") for t in cust_texts[-3:])
+        if not (has_text_addr or has_img):
             continue
+        if (not has_text_addr) and has_img:
+            img_u = [t[7:-1] for t in cust_texts[-3:] if t.startswith("[IMAGE:http") and t.endswith("]")][-1]
+            v = await asyncio.to_thread(analyze_customer_image_with_gemini, img_u)
+            if not (v and v.get("type") in ("ADDRESS", "SLIP")):
+                continue
         latest_o = get_latest_order_by_psid(psid)
         if latest_o:
             odt = parse_iso_dt(latest_o.get("created_at") or "")
@@ -1821,6 +1876,9 @@ async def api_scan_ready_order_drafts(limit: int = 50, push_office: bool = False
         order["id"] = oid
         if push_office:
             await asyncio.to_thread(send_order_draft_to_office, order)
+        if send_chat and str(psid).isdigit():
+            cs = format_customer_chat_summary(order)
+            await asyncio.to_thread(meta_client.send_messages, str(psid), [cs])
         created.append({"id": oid, "name": order.get("recipient_name"), "items": order.get("items"), "amount": order.get("amount"), "payment_method": order.get("payment_method")})
     return {"ok": True, "scanned": len(convs), "created_count": len(created), "created": created}
 
