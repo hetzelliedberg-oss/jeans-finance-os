@@ -112,6 +112,66 @@
     });
   }
 
+  async function autoDownloadAllWalletFiles(maxPages = 20) {
+    if (sweeping) return;
+    sweeping = true;
+    const dlBtn = document.getElementById("ja-myorder-dl-badge");
+    const seen = new Set();
+    let totalDownloaded = 0;
+    let prevSig = "";
+    try {
+      for (let p = 1; p <= maxPages; p++) {
+        const trs = Array.from(document.querySelectorAll("table tbody tr"));
+        const sig = trs.length ? `${trs[0].innerText.slice(0, 40)}_${trs[trs.length - 1].innerText.slice(0, 40)}` : "";
+        if (!trs.length || (sig && sig === prevSig)) break;
+        prevSig = sig;
+        for (const tr of trs) {
+          const tds = Array.from(tr.querySelectorAll("td"));
+          if (tds.length < 5) continue;
+          const desc = (tds[1] ? tds[1].innerText : "").replace(/\s+/g, " ").trim();
+          const dt = (tds[0] ? tds[0].innerText : "").replace(/\s+/g, " ").trim();
+          const lastTd = tds[tds.length - 1];
+          if (!lastTd) continue;
+          const clickTarget = lastTd.querySelector("button, a, [role='button'], svg, i, img, span");
+          if (!clickTarget) continue;
+          // Only click rows that actually have a visible download icon in the rightmost column
+          const r = clickTarget.getBoundingClientRect();
+          if (r.width < 6 || r.height < 6) continue;
+          const key = `${dt}|${desc.slice(0, 50)}`;
+          if (seen.has(key)) continue;
+          seen.add(key);
+          clickTarget.click();
+          totalDownloaded++;
+          if (dlBtn) {
+            dlBtn.style.background = "#7c3aed";
+            dlBtn.textContent = `📥 กำลังโหลดไฟล์หน้า ${p}... (${totalDownloaded} ไฟล์)`;
+          }
+          await sleep(1600);
+        }
+        if (p < maxPages) {
+          if (!clickNextPage(p + 1)) break;
+          let changed = false;
+          for (let w = 0; w < 25; w++) {
+            await sleep(400);
+            const nextTrs = Array.from(document.querySelectorAll("table tbody tr"));
+            const nextSig = nextTrs.length ? `${nextTrs[0].innerText.slice(0, 40)}_${nextTrs[nextTrs.length - 1].innerText.slice(0, 40)}` : "";
+            if (nextSig && nextSig !== prevSig) {
+              changed = true;
+              break;
+            }
+          }
+          if (!changed) break;
+        }
+      }
+      if (dlBtn) {
+        dlBtn.style.background = "#15803d";
+        dlBtn.textContent = `✅ โหลดเสร็จ ${totalDownloaded} ไฟล์! (แจ้ง AI ตรวจได้เลย)`;
+      }
+    } finally {
+      sweeping = false;
+    }
+  }
+
   function ensureBadge() {
     let el = document.getElementById("ja-myorder-audit-badge");
     if (!el) {
@@ -120,13 +180,22 @@
       el.style.cssText =
         "position:fixed;bottom:68px;right:18px;z-index:2147483647;background:#0f172a;color:#fff;padding:9px 15px;border-radius:999px;font-size:12.5px;font-weight:700;box-shadow:0 4px 16px rgba(0,0,0,.35);cursor:pointer;font-family:sans-serif;";
       el.textContent = isWalletPage()
-        ? "💰 Audit v2.4: คลิกกวาดค่าส่ง/COD/ห่างไกล"
-        : "⚡ Audit v2.4: คลิกกวาดทุกปี (40,000 บิล)";
+        ? "💰 Audit v2.5: คลิกกวาดค่าส่ง/COD/ห่างไกล"
+        : "⚡ Audit v2.5: คลิกกวาดทุกปี (40,000 บิล)";
       el.addEventListener("click", () => {
         if (isWalletPage()) autoSweepWalletPages(100);
         else autoSweepPages(40, true);
       });
       document.body.appendChild(el);
+    }
+    if (isWalletPage() && !document.getElementById("ja-myorder-dl-badge")) {
+      const dl = document.createElement("div");
+      dl.id = "ja-myorder-dl-badge";
+      dl.style.cssText =
+        "position:fixed;bottom:112px;right:18px;z-index:2147483647;background:#6d28d9;color:#fff;padding:9px 15px;border-radius:999px;font-size:12.5px;font-weight:700;box-shadow:0 4px 16px rgba(0,0,0,.35);cursor:pointer;font-family:sans-serif;";
+      dl.textContent = "📥 โหลดไฟล์ค่าส่งทั้งหมดอัตโนมัติ (คลิกเดียว)";
+      dl.addEventListener("click", () => autoDownloadAllWalletFiles(20));
+      document.body.appendChild(dl);
     }
     return el;
   }
