@@ -22,8 +22,11 @@ def _norm_phone(s: str) -> str:
 
 
 def _norm_name(s: str) -> str:
-    t = str(s or "").strip().lower()
-    t = re.sub(r"^(คุณ|นางสาว|นาง|นาย|น\.ส\.|ดร\.|ผศ\.ดร\.|ผศ\.|ผู้รับ)\s*", "", t)
+    t = str(s or "").replace("เเ", "แ")
+    t = re.sub(r"[\u200b-\u200f\ufeff]", "", t)
+    t = re.sub(r"\([^)]*\)", "", t)
+    t = t.strip().lower()
+    t = re.sub(r"^(คุณ|นางสาว|นาง|นาย|น\.?ส\.?|ดร\.|ผศ\.ดร\.|ผศ\.|พี่|แม่|ผู้รับ)\s*", "", t)
     t = re.sub(r"[\s\.\-\_\*]+", "", t)
     if t in ("", "เก่า", "ลคเก่า", "ลูกค้าเก่า", "miw", "som", "ส้ม", "mew", "แอดมินเพจ"):
         return ""
@@ -436,12 +439,25 @@ def run_audit_factory(date_from: str, date_to: str) -> Dict[str, Any]:
                     md = _parse_date_obj(m.get("order_date") or "")
                     if md and 15 <= (md - d_obj).days <= 45 and abs(int(m.get("amount") or 0) - p["amount"]) <= 5:
                         cands.append(m)
-        elif p["norm_name"] and p["norm_name"] in my_by_name:
+        if not cands and p["norm_name"] and p["norm_name"] in my_by_name:
             for m in my_by_name[p["norm_name"]]:
                 md = _parse_date_obj(m.get("order_date") or "")
-                if d_obj and md and -1 <= (md - d_obj).days <= 3:
+                if d_obj and md and -1 <= (md - d_obj).days <= 14:
                     cands.append(m)
                     used_name_fallback = True
+        if not cands and p["norm_name"] and len(p["norm_name"]) >= 5 and d_obj:
+            pn = p["norm_name"]
+            for m_name, m_list in my_by_name.items():
+                if not m_name or len(m_name) < 4:
+                    continue
+                if m_name in pn or pn in m_name:
+                    for m in m_list:
+                        md = _parse_date_obj(m.get("order_date") or "")
+                        if md and -1 <= (md - d_obj).days <= 3 and abs(int(m.get("amount") or 0) - p["amount"]) <= 20:
+                            cands.append(m)
+                            used_name_fallback = True
+                    if cands:
+                        break
 
         # Strict 1-to-1 Multi-Order Matching when a customer has 2+ TG bills on the same day (e.g., 999 + 1,100):
         # - Case A: MyOrder has 2 separate bills (999 & 1,100) -> each TG bill consumes its exact MyOrder bill 1-to-1!
