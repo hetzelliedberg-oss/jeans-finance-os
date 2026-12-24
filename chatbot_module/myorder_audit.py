@@ -649,7 +649,7 @@ def run_audit_factory(date_from: str, date_to: str) -> Dict[str, Any]:
         elif not trk and age_days >= 1 and not is_already_done:
             no_tracking_ghost.append(m)
             myorder_issues.append(m)
-        elif age_days >= 1 and any(k in ps for k in ("พิมพ์ใบส่งของแล้ว", "รอจัดส่ง", "รอรับพัสดุ")):
+        elif age_days >= 2 and any(k in ps for k in ("พิมพ์ใบส่งของแล้ว", "รอจัดส่ง", "รอรับพัสดุ")):
             stuck_printed.append(m)
             myorder_issues.append(m)
 
@@ -658,8 +658,10 @@ def run_audit_factory(date_from: str, date_to: str) -> Dict[str, Any]:
         if any(k in ps for k in ("รับพัสดุ", "นำจ่ายสำเร็จ", "จ่ายเงิน COD", "เซ็นรับ", "จัดส่งสำเร็จ")):
             myorder_delivered.append(m)
 
+        is_signed_cod = any(k in ps for k in ("รับพัสดุ", "นำจ่ายสำเร็จ", "เซ็นรับ", "จัดส่งสำเร็จ"))
+        cod_min_days = 7 if is_signed_cod else 5
         if (
-            age_days >= 4
+            age_days >= cod_min_days
             and "รอชำระเงิน" in pay_st
             and m.get("payment_method") == "ปลายทาง"
             and not any(k in ps for k in ("ตีกลับ", "คืนผู้ส่ง", "ยกเลิก", "พิมพ์ใบส่งของแล้ว"))
