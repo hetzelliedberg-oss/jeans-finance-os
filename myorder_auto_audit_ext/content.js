@@ -59,6 +59,59 @@
     return orders;
   }
 
+  const isWalletPage = () => (location.pathname || "").toLowerCase().includes("/wallet");
+
+  function extractWalletRowsFromTable() {
+    const rows = Array.from(document.querySelectorAll("table tbody tr"));
+    const out = [];
+    for (const tr of rows) {
+      const cells = Array.from(tr.querySelectorAll("td")).map((td) => td.innerText.trim());
+      if (cells.length < 4) continue;
+      const joined = cells.join(" | ");
+      const dateMatch = joined.match(/\d{1,2}\/\d{1,2}\/\d{4}(?:[\s\r\n]+\d{2}:\d{2})?/);
+      if (!dateMatch) continue;
+      const dtClean = dateMatch[0].replace(/\s+/g, " ").trim();
+      const descCell = cells[1] || "";
+      const itemMatch = descCell.match(/(\d+)\s*รายการ/);
+      const amtCell = cells[2] || "";
+      const amtMatch = amtCell.match(/([+-]?\s*[\d,]+\.\d{2}|[+-]?\s*[\d,]+)/);
+      const balCell = cells[3] || "";
+      const balMatch = balCell.match(/([+-]?\s*[\d,]+\.\d{2}|[+-]?\s*[\d,]+)/);
+      const statusCell = cells[4] || "";
+      out.push({
+        tx_datetime: dtClean,
+        page_type: (location.pathname || "").replace(/^\/+/, ""),
+        description: descCell.replace(/\s+/g, " ").trim(),
+        item_count: itemMatch ? parseInt(itemMatch[1], 10) : 0,
+        amount: amtMatch ? amtMatch[1].replace(/\s+/g, "") : "0",
+        amount_note: amtCell.replace(/\s+/g, " ").trim(),
+        balance: balMatch ? balMatch[1].replace(/\s+/g, "") : "0",
+        status: statusCell.replace(/\s+/g, " ").trim(),
+      });
+    }
+    return out;
+  }
+
+  function sendWalletBatch(rows) {
+    return new Promise((resolve) => {
+      if (!chrome.runtime || !chrome.runtime.id) {
+        resolve({ ok: false, error: "reloaded" });
+        return;
+      }
+      try {
+        chrome.runtime.sendMessage(
+          { type: "SYNC_MYORDER_WALLET", rows, page_type: (location.pathname || "").replace(/^\/+/, "") },
+          (resp) => {
+            if (chrome.runtime.lastError) resolve({ ok: false, error: chrome.runtime.lastError.message });
+            else resolve(resp);
+          }
+        );
+      } catch (e) {
+        resolve({ ok: false, error: String(e) });
+      }
+    });
+  }
+
   function ensureBadge() {
     let el = document.getElementById("ja-myorder-audit-badge");
     if (!el) {
@@ -66,8 +119,13 @@
       el.id = "ja-myorder-audit-badge";
       el.style.cssText =
         "position:fixed;bottom:68px;right:18px;z-index:2147483647;background:#0f172a;color:#fff;padding:9px 15px;border-radius:999px;font-size:12.5px;font-weight:700;box-shadow:0 4px 16px rgba(0,0,0,.35);cursor:pointer;font-family:sans-serif;";
-      el.textContent = "⚡ Audit v2.2: คลิกกวาดทุกหน้า (ไวสุด)";
-      el.addEventListener("click", () => autoSweepPages(15, true));
+      el.textContent = isWalletPage()
+        ? "💰 Audit v2.4: คลิกกวาดค่าส่ง/COD/ห่างไกล"
+        : "⚡ Audit v2.4: คลิกกวาดทุกปี (40,000 บิล)";
+      el.addEventListener("click", () => {
+        if (isWalletPage()) autoSweepWalletPages(100);
+        else autoSweepPages(40, true);
+      });
       document.body.appendChild(el);
     }
     return el;
@@ -94,41 +152,75 @@
   }
 
   function clickNextPage(nextPageNum) {
-    const btns = Array.from(document.querySelectorAll("button, a, li"));
-    for (const b of btns) {
-      if ((b.innerText || "").trim() === String(nextPageNum) && !b.disabled && !String(b.className).includes("disabled")) {
+    // Find pagination container at the bottom (near "จำนวนแถว" or lower half of viewport)
+    const allEls = Array.from(document.querySelectorAll("button, a, li"));
+    const bottomEls = allEls.filter((el) => {
+      const r = el.getBoundingClientRect();
+      return r.width > 12 && r.width < 80 && r.height > 16 && r.height < 60 && r.top > window.innerHeight * 0.55;
+    });
+
+    // 1. Try exact page number in the bottom pagination bar (searching from bottom up)
+    for (let i = bottomEls.length - 1; i >= 0; i--) {
+      const b = bottomEls[i];
+      if ((b.innerText || "").trim() === String(nextPageNum) && !b.disabled && !String(b.className || "").includes("disabled")) {
         b.click();
         return true;
       }
     }
-    for (const b of btns) {
-      const t = (b.innerText || "").trim();
-      const aria = (b.getAttribute("aria-label") || "").toLowerCase();
-      if ((t === ">" || t === "›" || aria.includes("next")) && !b.disabled && !String(b.className).includes("disabled")) {
-        b.click();
-        return true;
+
+    // 2. Find the exact '>' (Next) button in the bottom pagination bar:
+    //    MyOrder pagination layout is ALWAYS: [<<] [<] [1] [2] [3] [4] [5] [>] [>>]
+    //    So find button "5" (or current page) in bottomEls, then click its parent's second-to-last button ('>')!
+    const page1 = bottomEls.find((b) => /^\d+$/.test((b.innerText || "").trim()));
+    if (page1 && page1.parentElement) {
+      const bar = page1.parentElement.parentElement || page1.parentElement;
+      const barBtns = Array.from(bar.querySelectorAll("button, a, li")).filter((el) => {
+        const r = el.getBoundingClientRect();
+        return r.width > 12 && r.height > 16;
+      });
+      if (barBtns.length >= 4) {
+        const nextBtn = barBtns[barBtns.length - 2]; // second-to-last is ALWAYS '>' (before '>>')
+        if (nextBtn && !nextBtn.disabled && !String(nextBtn.className || "").includes("disabled")) {
+          nextBtn.click();
+          return true;
+        }
       }
     }
     return false;
   }
 
-  async function autoSweepPages(maxPages = 15, sendTelegram = false) {
+  async function autoSweepPages(maxPages = 40, sendTelegram = false) {
     if (sweeping) return;
     sweeping = true;
     const badge = ensureBadge();
     let totalSent = 0;
+    let prevSig = "";
     try {
       for (let p = 1; p <= maxPages; p++) {
         const orders = extractOrdersFromTable();
-        if (orders.length) {
-          badge.style.background = "#1d4ed8";
-          badge.textContent = `⚡ กวาดหน้า ${p}/${maxPages} (ได้แล้ว ${totalSent + orders.length} บิล)...`;
-          await sendBatch(orders, p === maxPages && sendTelegram);
-          totalSent += orders.length;
-        }
+        const sig = orders.length ? `${orders[0].order_no}_${orders[0].tracking_no}_${orders[orders.length - 1].order_no}` : "";
+        if (!orders.length || (sig && sig === prevSig)) break;
+        prevSig = sig;
+        badge.style.background = "#1d4ed8";
+        badge.textContent = `⚡ กวาดหน้า ${p}/${maxPages} (ได้แล้ว ${totalSent + orders.length} บิล)...`;
+        await sendBatch(orders, false);
+        totalSent += orders.length;
         if (p < maxPages) {
           if (!clickNextPage(p + 1)) break;
-          await sleep(1400);
+          // Wait up to 12s for 1000-row table to actually finish loading the next page!
+          let changed = false;
+          for (let w = 0; w < 30; w++) {
+            await sleep(400);
+            const nextOrders = extractOrdersFromTable();
+            const nextSig = nextOrders.length
+              ? `${nextOrders[0].order_no}_${nextOrders[0].tracking_no}_${nextOrders[nextOrders.length - 1].order_no}`
+              : "";
+            if (nextSig && nextSig !== prevSig) {
+              changed = true;
+              break;
+            }
+          }
+          if (!changed) break;
         }
       }
       badge.style.background = "#15803d";
@@ -138,9 +230,73 @@
     }
   }
 
+  async function autoSweepWalletPages(maxPages = 100) {
+    if (sweeping) return;
+    sweeping = true;
+    const badge = ensureBadge();
+    let totalSent = 0;
+    let prevSig = "";
+    let lastFlags = 0;
+    try {
+      for (let p = 1; p <= maxPages; p++) {
+        const rows = extractWalletRowsFromTable();
+        const sig = rows.length ? `${rows[0].tx_datetime}_${rows[0].balance}_${rows[rows.length - 1].tx_datetime}_${rows[rows.length - 1].balance}` : "";
+        if (!rows.length || (sig && sig === prevSig)) break;
+        prevSig = sig;
+        badge.style.background = "#1d4ed8";
+        badge.textContent = `💰 กวาดค่าส่งหน้า ${p}/${maxPages} (${totalSent + rows.length} รายการ)...`;
+        const resp = await sendWalletBatch(rows);
+        if (resp && resp.ok && resp.data && resp.data.summary) {
+          lastFlags = resp.data.summary.total_red_flags || 0;
+        }
+        totalSent += rows.length;
+        if (p < maxPages) {
+          if (!clickNextPage(p + 1)) break;
+          let changed = false;
+          for (let w = 0; w < 25; w++) {
+            await sleep(350);
+            const nextRows = extractWalletRowsFromTable();
+            const nextSig = nextRows.length
+              ? `${nextRows[0].tx_datetime}_${nextRows[0].balance}_${nextRows[nextRows.length - 1].tx_datetime}_${nextRows[nextRows.length - 1].balance}`
+              : "";
+            if (nextSig && nextSig !== prevSig) {
+              changed = true;
+              break;
+            }
+          }
+          if (!changed) break;
+        }
+      }
+      badge.style.background = lastFlags > 0 ? "#b91c1c" : "#15803d";
+      badge.textContent =
+        lastFlags > 0
+          ? `🚨 กวาดค่าส่ง ${totalSent} รายการ | เจอผิดปกติ ${lastFlags} จุด!`
+          : `✅ กวาดค่าส่งเสร็จ ${totalSent} รายการ!`;
+    } finally {
+      sweeping = false;
+    }
+  }
+
   async function syncNow(force = false, sendTelegram = false) {
     if (sweeping) return;
     const badge = ensureBadge();
+    if (isWalletPage()) {
+      const rows = extractWalletRowsFromTable();
+      if (!rows.length) return;
+      const h = JSON.stringify(rows.map((r) => [r.tx_datetime, r.amount, r.balance, r.status]));
+      if (!force && h === lastHash) return;
+      lastHash = h;
+      const resp = await sendWalletBatch(rows);
+      if (resp && resp.ok && resp.data && resp.data.summary) {
+        const fl = resp.data.summary.total_red_flags || 0;
+        badge.style.background = fl > 0 ? "#b91c1c" : "#15803d";
+        badge.textContent =
+          fl > 0
+            ? `🚨 ซิงก์ค่าส่ง ${rows.length} แถว | ผิดปกติ ${fl} (คลิกกวาดทุกหน้า)`
+            : `✅ ซิงก์ค่าส่ง ${rows.length} แถว (คลิกกวาดทุกหน้า)`;
+      }
+      return;
+    }
     const orders = extractOrdersFromTable();
     if (!orders.length) return;
     const h = JSON.stringify(orders.map((o) => [o.order_no, o.tracking_no, o.parcel_status, o.payment_status]));

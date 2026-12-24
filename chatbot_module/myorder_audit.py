@@ -116,6 +116,19 @@ def _ensure_myorder_tables(conn: sqlite3.Connection) -> None:
             report_json TEXT NOT NULL,
             created_at TEXT NOT NULL
         );
+        CREATE TABLE IF NOT EXISTS myorder_wallet_sync (
+            tx_key TEXT PRIMARY KEY,
+            tx_date TEXT,
+            tx_datetime TEXT,
+            page_type TEXT,
+            description TEXT,
+            item_count INTEGER DEFAULT 0,
+            amount REAL DEFAULT 0,
+            amount_note TEXT,
+            balance REAL DEFAULT 0,
+            status TEXT,
+            synced_at TEXT NOT NULL
+        );
         """
     )
 
@@ -869,4 +882,186 @@ def run_myorder_range_audit(date_from: str, date_to: str) -> Dict[str, Any]:
         "missing_orders": missing_all[:100],
         "mismatches": fac["buckets"]["real_underpaid"][:50],
         "factory": fac,
+    }
+
+
+def _parse_float_signed(val: Any) -> float:
+    m = re.search(r"([+-]?\s*[\d,]+(?:\.\d+)?)", str(val or ""))
+    if not m:
+        return 0.0
+    try:
+        return float(m.group(1).replace(",", "").replace(" ", ""))
+    except Exception:
+        return 0.0
+
+
+def upsert_wallet_rows(rows_in: List[Dict[str, Any]], page_type: str = "wallet") -> int:
+    now_iso = utc_now_iso()
+    saved = 0
+
+    def _do_upsert(conn: sqlite3.Connection) -> int:
+        _ensure_myorder_tables(conn)
+        cnt = 0
+        for r in rows_in:
+            dt_raw = str(r.get("tx_datetime") or "").strip()
+            if not dt_raw:
+                continue
+            tx_date = _norm_date(dt_raw)
+            desc = str(r.get("description") or "").strip()
+            icnt = int(r.get("item_count") or 0)
+            amt = _parse_float_signed(r.get("amount"))
+            bal = _parse_float_signed(r.get("balance"))
+            anote = str(r.get("amount_note") or "").strip()
+            st = str(r.get("status") or "").strip()
+            pt = str(r.get("page_type") or page_type or "wallet").strip()
+            tx_key = f"{pt}|{dt_raw}|{desc[:60]}|{amt:.2f}|{bal:.2f}"
+            conn.execute(
+                """
+                INSERT INTO myorder_wallet_sync (
+                    tx_key, tx_date, tx_datetime, page_type, description,
+                    item_count, amount, amount_note, balance, status, synced_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(tx_key) DO UPDATE SET
+                    status=COALESCE(NULLIF(excluded.status,''), myorder_wallet_sync.status),
+                    amount_note=COALESCE(NULLIF(excluded.amount_note,''), myorder_wallet_sync.amount_note),
+                    synced_at=excluded.synced_at
+                """,
+                (tx_key, tx_date, dt_raw, pt, desc, icnt, amt, anote, bal, st, now_iso),
+            )
+            cnt += 1
+        conn.commit()
+        return cnt
+
+    pconn, ok = _get_persistent_conn()
+    if ok and pconn is not None:
+        try:
+            saved = _do_upsert(pconn)
+        finally:
+            pconn.close()
+    with get_conn() as conn:
+        if saved == 0:
+            saved = _do_upsert(conn)
+        else:
+            _do_upsert(conn)
+    return saved
+
+
+def build_wallet_audit_report(days: int = 30) -> Dict[str, Any]:
+    now_dt = datetime.now(BKK_TZ)
+    d_to = now_dt.strftime("%Y-%m-%d")
+    d_from = (now_dt - timedelta(days=max(1, days) - 1)).strftime("%Y-%m-%d")
+    rows: List[Dict[str, Any]] = []
+    mo_daily_counts: Dict[str, int] = {}
+
+    pconn, ok = _get_persistent_conn()
+    conn_use = pconn if (ok and pconn is not None) else None
+    try:
+        if conn_use is not None:
+            _ensure_myorder_tables(conn_use)
+            rows = [
+                dict(r)
+                for r in conn_use.execute(
+                    "SELECT * FROM myorder_wallet_sync WHERE tx_date >= ? AND tx_date <= ? ORDER BY tx_date DESC, tx_datetime DESC",
+                    (d_from, d_to),
+                ).fetchall()
+            ]
+            for mr in conn_use.execute(
+                "SELECT order_date, COUNT(DISTINCT tracking_no) AS c FROM myorder_sync WHERE order_date >= ? AND order_date <= ? AND tracking_no != '' GROUP BY order_date",
+                (d_from, d_to),
+            ).fetchall():
+                mo_daily_counts[mr["order_date"]] = int(mr["c"] or 0)
+        else:
+            with get_conn() as c2:
+                _ensure_myorder_tables(c2)
+                rows = [
+                    dict(r)
+                    for r in c2.execute(
+                        "SELECT * FROM myorder_wallet_sync WHERE tx_date >= ? AND tx_date <= ? ORDER BY tx_date DESC, tx_datetime DESC",
+                        (d_from, d_to),
+                    ).fetchall()
+                ]
+    finally:
+        if pconn is not None:
+            pconn.close()
+
+    overcharged_base: List[Dict[str, Any]] = []
+    extra_surcharges: List[Dict[str, Any]] = []
+    cancelled_rows: List[Dict[str, Any]] = []
+    refund_rows: List[Dict[str, Any]] = []
+    cod_rows: List[Dict[str, Any]] = []
+    daily_charged_pcs: Dict[str, int] = {}
+    daily_charged_baht: Dict[str, float] = {}
+    total_base_pcs = 0
+    total_base_baht = 0.0
+    total_surcharge_baht = 0.0
+    total_cancelled_baht = 0.0
+    total_refunded_baht = 0.0
+
+    SURCHARGE_KW = ("ส่วนต่าง", "น้ำหนัก", "ห่างไกล", "พื้นที่ห่างไกล", "ค่าปรับ", "หักเพิ่ม", "ปรับยอด", "ค่าบริการเพิ่ม")
+    for r in rows:
+        desc = r.get("description") or ""
+        anote = r.get("amount_note") or ""
+        amt = float(r.get("amount") or 0.0)
+        icnt = int(r.get("item_count") or 0)
+        dt = r.get("tx_date") or ""
+
+        if "สร้างเลขพัสดุ" in desc and icnt > 0:
+            total_base_pcs += icnt
+            total_base_baht += abs(amt)
+            daily_charged_pcs[dt] = daily_charged_pcs.get(dt, 0) + icnt
+            daily_charged_baht[dt] = daily_charged_baht.get(dt, 0.0) + abs(amt)
+            unit_rate = round(abs(amt) / icnt, 2)
+            if abs(unit_rate - 19.0) > 0.05:
+                overcharged_base.append({**r, "unit_rate": unit_rate, "expected": round(icnt * 19.0, 2), "diff": round(abs(amt) - icnt * 19.0, 2)})
+        if any(k in desc for k in SURCHARGE_KW):
+            total_surcharge_baht += abs(amt)
+            extra_surcharges.append(r)
+        if "ยกเลิกพัสดุ" in desc:
+            total_cancelled_baht += abs(amt)
+            cancelled_rows.append(r)
+        if ("คืนเงิน" in desc and "ยกเลิกพัสดุ" not in desc) or (amt < 0 and ("คืน" in desc or "ยกเลิก" in desc or "คืนเงิน" in anote)):
+            total_refunded_baht += abs(amt)
+            refund_rows.append(r)
+        if "cod" in desc.lower() or "ปลายทาง" in desc:
+            cod_rows.append(r)
+
+    daily_vs_mo: List[Dict[str, Any]] = []
+    over_count_days: List[Dict[str, Any]] = []
+    for dt in sorted(daily_charged_pcs.keys(), reverse=True):
+        w_pcs = daily_charged_pcs[dt]
+        m_pcs = mo_daily_counts.get(dt, 0)
+        diff = w_pcs - m_pcs
+        rec = {"date": dt, "wallet_charged_pcs": w_pcs, "wallet_charged_baht": round(daily_charged_baht.get(dt, 0.0), 2), "myorder_unique_trackings": m_pcs, "diff_pcs": diff}
+        daily_vs_mo.append(rec)
+        if diff > 2:
+            over_count_days.append(rec)
+
+    unrefunded_cancel_baht = round(max(0.0, total_cancelled_baht - total_refunded_baht), 2)
+    total_red_flags = len(overcharged_base) + len(extra_surcharges) + (1 if unrefunded_cancel_baht >= 19.0 else 0) + len(over_count_days)
+
+    return {
+        "ok": True,
+        "date_from": d_from,
+        "date_to": d_to,
+        "total_wallet_rows": len(rows),
+        "summary": {
+            "total_base_pcs": total_base_pcs,
+            "total_base_baht": round(total_base_baht, 2),
+            "avg_rate_per_parcel": round(total_base_baht / total_base_pcs, 2) if total_base_pcs else 0.0,
+            "overcharged_base_count": len(overcharged_base),
+            "extra_surcharges_count": len(extra_surcharges),
+            "total_surcharge_baht": round(total_surcharge_baht, 2),
+            "cancelled_count": len(cancelled_rows),
+            "total_cancelled_baht": round(total_cancelled_baht, 2),
+            "total_refunded_baht": round(total_refunded_baht, 2),
+            "unrefunded_cancel_baht": unrefunded_cancel_baht,
+            "over_count_days": len(over_count_days),
+            "total_red_flags": total_red_flags,
+        },
+        "overcharged_base": overcharged_base[:50],
+        "extra_surcharges": extra_surcharges[:50],
+        "cancelled_rows": cancelled_rows[:50],
+        "refund_rows": refund_rows[:50],
+        "cod_rows": cod_rows[:50],
+        "daily_vs_myorder": daily_vs_mo[:31],
     }

@@ -16,6 +16,20 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       .catch((err) => sendResponse({ ok: false, error: String(err) }));
     return true;
   }
+  if (msg && msg.type === "SYNC_MYORDER_WALLET") {
+    fetch(`${GMA9_BASE}/api/myorder-wallet-audit`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        rows: msg.rows || [],
+        page_type: msg.page_type || "wallet",
+      }),
+    })
+      .then((r) => r.json())
+      .then((data) => sendResponse({ ok: true, data }))
+      .catch((err) => sendResponse({ ok: false, error: String(err) }));
+    return true;
+  }
 });
 
 // Fast direct sync every 5 min on active MyOrder tab + remote command poll every 30s

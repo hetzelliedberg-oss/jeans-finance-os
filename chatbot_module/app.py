@@ -2546,6 +2546,26 @@ async def api_myorder_audit_range(date_from: str = "2026-11-01", date_to: str = 
     return await asyncio.to_thread(run_myorder_range_audit, date_from, date_to)
 
 
+class MyOrderWalletPayload(BaseModel):
+    rows: List[Dict[str, Any]] = []
+    page_type: str = "wallet"
+
+
+@app.post("/api/myorder-wallet-audit")
+async def api_myorder_wallet_audit_post(payload: MyOrderWalletPayload):
+    from myorder_audit import upsert_wallet_rows, build_wallet_audit_report
+    saved = await asyncio.to_thread(upsert_wallet_rows, payload.rows, payload.page_type)
+    rep = await asyncio.to_thread(build_wallet_audit_report, 30)
+    rep["saved_rows"] = saved
+    return rep
+
+
+@app.get("/api/myorder-wallet-audit")
+async def api_myorder_wallet_audit_get(days: int = 30):
+    from myorder_audit import build_wallet_audit_report
+    return await asyncio.to_thread(build_wallet_audit_report, days)
+
+
 @app.get("/api/myorder-vip-retention")
 async def api_myorder_vip_retention():
     def _calc():
