@@ -395,9 +395,14 @@ def parse_structured_storefront_order(text: str, sku_cost_map: Dict[str, float],
     m_cust = re.search(r'ลูกค้า\s*[:=]?\s*(.+)', t)
     cust = m_cust.group(1).strip() if m_cust else "ลูกค้าหน้าร้าน"
 
-    # SKU & Size lines
-    m_sku = re.search(r'รหัส(?:สินค้า)?\s*[:=]?\s*(.+)', t)
-    sku_line = m_sku.group(1).strip() if m_sku else ""
+    # SKU & Size lines (support multi-line SKU lists between รหัสสินค้า and ไซส์/โอน/เงินสด!)
+    m_sku_block = re.search(
+        r'รหัส(?:สินค้า)?\s*[:=]?\s*(.*?)(?=\n\s*(?:ไซส์|เงินโอน|โอน|เงินสด|สด|วันที่|ลูกค้า|ไม่สะดวก|หมายเหตุ)\b|$)',
+        t,
+        flags=re.DOTALL,
+    )
+    sku_block = m_sku_block.group(1).strip() if m_sku_block else ""
+    sku_line = " ".join(ln.strip() for ln in sku_block.splitlines() if ln.strip())
 
     m_sz = re.search(r'ไซส์\s*[:=]?\s*(.+)', t)
     sz_line = m_sz.group(1).strip() if m_sz else ""
@@ -405,7 +410,7 @@ def parse_structured_storefront_order(text: str, sku_cost_map: Dict[str, float],
     if not sku_line:
         return None
 
-    # Robust SKU extraction: if multiple known SKU codes appear in sku_line (even space-separated or inside freebie notes),
+    # Robust SKU extraction: if multiple known SKU codes appear in sku_line (even multi-line or inside freebie notes),
     # extract every SKU code cleanly (skip for exchanges like "XRP12 เป็น XRP01").
     _explicit_skus = re.findall(r'(?:XRP|AR|JA|XP|XR)\s*\d+', sku_line, flags=re.IGNORECASE) if "เป็น" not in sku_line else []
     if len(_explicit_skus) >= 2:
@@ -416,9 +421,9 @@ def parse_structured_storefront_order(text: str, sku_cost_map: Dict[str, float],
     if len(raw_skus) == 1 and len(raw_sizes) > 1:
         raw_skus = raw_skus * len(raw_sizes)
 
-    # Also capture freebie SKUs written on a separate line (e.g. "(**แถมเสื้อJA001 M 1 ตัว)")
+    # Also capture freebie SKUs written OUTSIDE sku_block (e.g. "(**แถมเสื้อJA001 M 1 ตัว)") without double-counting!
     for extra_line in t.splitlines():
-        if "แถม" in extra_line and extra_line.strip() not in sku_line:
+        if "แถม" in extra_line and extra_line.strip() not in sku_block:
             freebie_skus = re.findall(r'(?:XRP|AR|JA|XP|XR)\s*\d+', extra_line, flags=re.IGNORECASE)
             for fsku in freebie_skus:
                 raw_skus.append(re.sub(r'\s+', '', fsku).upper())

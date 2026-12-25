@@ -786,6 +786,67 @@ def recalculate_all_order_costs():
     return {"success": True, "updated_items_count": updated_items}
 
 
+@app.post("/api/orders/reparse-date")
+def reparse_orders_for_date(order_date: str):
+    """Re-parse raw_text for all orders on a given YYYY-MM-DD using the latest parser & sku_costs map."""
+    from parser import parse_order_message
+
+    sku_map = get_sku_cost_map()
+    conn = get_db_connection()
+    cur = conn.cursor()
+    cur.execute(
+        "SELECT id, source_channel, raw_text, order_date, order_time, message_id FROM orders WHERE order_date = ?",
+        (order_date.strip(),),
+    )
+    rows = cur.fetchall()
+    updated = 0
+    for r in rows:
+        oid = r["id"]
+        rt = r["raw_text"] or ""
+        if not rt.strip():
+            continue
+        parsed = parse_order_message(
+            rt,
+            r["source_channel"] or "online",
+            sku_map,
+            order_date=r["order_date"] or order_date,
+            order_time=r["order_time"] or "",
+            message_id=r["message_id"],
+        )
+        if not parsed:
+            continue
+        cur.execute(
+            "UPDATE orders SET total_pieces = ?, total_sales = ?, cogs_total = ?, cod_amount = ?, transfer_amount = ?, payment_method = ? WHERE id = ?",
+            (
+                int(parsed.get("total_pieces") or 0),
+                float(parsed.get("total_sales") or 0),
+                float(parsed.get("cogs_total") or 0),
+                float(parsed.get("cod_amount") or 0),
+                float(parsed.get("transfer_amount") or 0),
+                parsed.get("payment_method") or "",
+                oid,
+            ),
+        )
+        cur.execute("DELETE FROM order_items WHERE order_id = ?", (oid,))
+        for it in (parsed.get("items") or []):
+            cur.execute(
+                "INSERT INTO order_items (order_id, sku, size, color, quantity, unit_cost, total_cost) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (
+                    oid,
+                    it.get("sku", ""),
+                    it.get("size", ""),
+                    it.get("color", ""),
+                    int(it.get("quantity") or 1),
+                    float(it.get("unit_cost") or 0),
+                    float(it.get("total_cost") or 0),
+                ),
+            )
+        updated += 1
+    conn.commit()
+    conn.close()
+    return {"ok": True, "order_date": order_date, "checked": len(rows), "updated": updated}
+
+
 @app.delete("/api/sku-costs/{sku}")
 def delete_sku_cost(sku: str):
     """Delete SKU from master table"""
