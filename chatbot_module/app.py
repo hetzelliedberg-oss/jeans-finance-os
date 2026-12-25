@@ -480,7 +480,13 @@ async def process_customer_turn(psid: str, trigger_type: str = "INSTANT_REPLY") 
                 upsert_conversation({"psid": psid, "branch": branch, "status": "WAITING_REPLY", "next_followup_at": retry_iso})
                 log_grill(psid, conv.get("customer_name", "ลูกค้า"), trigger_type, "RETRY_2M", "LLM transient error -> retry in 2m", [])
                 return {"decision": "RETRY", "reason": "LLM transient error -> retry in 2m"}
-            if is_followup and stage + 1 < int(get_settings().get("max_auto_followups") or 8):
+            if not is_followup:
+                # NEVER kill an incoming customer chat on INSTANT_REPLY! Retry in 2m so customer is never ignored.
+                retry_iso = (datetime.now(timezone.utc) + timedelta(minutes=2)).isoformat()
+                upsert_conversation({"psid": psid, "branch": branch, "status": "WAITING_REPLY", "next_followup_at": retry_iso})
+                log_grill(psid, conv.get("customer_name", "ลูกค้า"), trigger_type, "RETRY_2M", "Empty instant reply -> retry in 2m", [])
+                return {"decision": "RETRY", "reason": "Empty instant reply -> retry in 2m"}
+            if is_followup and stage + 1 < int(get_settings().get("max_auto_followups") or 20):
                 # Advance to next follow-up angle instead of permanently killing the chat!
                 nxt_iso = _compute_next_followup_iso(stage + 1)
                 upsert_conversation({"psid": psid, "branch": branch, "status": "WAITING_REPLY", "followup_stage": stage + 1, "next_followup_at": nxt_iso})

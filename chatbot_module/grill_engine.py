@@ -677,13 +677,15 @@ def grill_conversation(
             "already_covered": covered,
         }
     if last_cust_text == "[STICKER]":
-        if len(customer_msgs) <= 1 and not has_any_page_reply and conv_meta.get("status") not in ("WON", "CLOSED_GRACEFULLY"):
+        if is_followup and conv_meta.get("status") not in ("WON", "CLOSED_GRACEFULLY", "BLACKLISTED"):
+            pass  # Unclosed lead who only sent a sticker earlier -> still eligible for smart follow-up!
+        elif len(customer_msgs) <= 1 and not has_any_page_reply and conv_meta.get("status") not in ("WON", "CLOSED_GRACEFULLY"):
             pass  # Fresh Ad/Page first-turn Like/Sticker -> reply once with Ad context!
         else:
             return {
                 "decision": "BLOCK",
-                "end_conversation": True,
-                "reason": "Customer sent closing sticker -> Stop gracefully without replying",
+                "end_conversation": False,
+                "reason": "Customer sent sticker -> Skip instant reply but keep follow-up eligible",
                 "branch": branch,
                 "intent": intent,
                 "already_covered": covered,
@@ -856,10 +858,14 @@ def grill_conversation(
                 "intent": intent,
                 "already_covered": covered,
             }
-        # Never fire sales follow-up on shipping-delay / missing-item / complaint threads (e.g. Wassana Dec 10)
-        all_page_text = " ".join((m.get("text") or "") for m in messages[-12:] if m.get("sender_role") in ("admin", "bot"))
-        delay_or_claim_cues = ("ยังไม่ได้รับ", "ยังไม่ได้ส่ง", "ล่าช้า", "ส่งผิด", "เคลม", "เปลี่ยนไซส์", "ของยังไม่ถึง", "ตามของ", "คืนเงิน")
-        if any(k in all_cust_text or k in all_page_text for k in delay_or_claim_cues):
+        # Never fire sales follow-up on genuine shipping-delay / missing-item / complaint threads
+        # CRITICAL: Strip our own sales guarantee ("เปลี่ยนไซส์ฟรี" / "เปลี่ยนไซส์ได้") so our own bot pitch NEVER self-blocks auto-follow!
+        recent_cust_only = " ".join((m.get("text") or "") for m in messages[-8:] if m.get("sender_role") == "customer")
+        recent_cust_clean = re.sub(r"เปลี่ยนไซส์(?:ฟรี|ได้(?:ไหม|มั้ย|มั๊ย|คะ|ค่ะ)?)", "", recent_cust_only)
+        recent_admin_only = " ".join((m.get("text") or "") for m in messages[-8:] if m.get("sender_role") == "admin")
+        cust_claim_cues = ("ยังไม่ได้รับ", "ยังไม่ได้ส่ง", "ล่าช้า", "ส่งผิด", "เคลม", "ขอเปลี่ยนไซส์", "เปลี่ยนสินค้า", "ของยังไม่ถึง", "ตามของ", "คืนเงิน")
+        admin_claim_cues = ("ขออภัยที่ส่งผิด", "ขอโทษที่ส่งผิด", "แจ้งเคลม", "กำลังตามของให้", "ส่งตัวใหม่ไปเปลี่ยน")
+        if any(k in recent_cust_clean for k in cust_claim_cues) or any(k in recent_admin_only for k in admin_claim_cues):
             return {
                 "decision": "BLOCK",
                 "end_conversation": True,
