@@ -155,6 +155,9 @@ def parse_order_items(text: str, sku_cost_map: Dict[str, float]) -> List[Dict[st
     size_word_pattern = re.compile(r"(?:ไซส์|size|เอว)\s*[:=]?\s*([0-9a-zA-Z]+)", re.IGNORECASE)
     color_pattern = re.compile(r"(ยีนส์เข้ม|ยีนส์อ่อน|ยีนส์ฟอก|ยีนส์กลาง|ยีนส์ดำ|สีขาว|สียีนส์|สีดำ|ขาว|ดำ|สนิม|มิดไนท์|เข้ม|อ่อน|ฟอก|เทา)", re.IGNORECASE)
 
+    # Strip inline exchange-item notes (e.g. "*ตัวเปลี่ยนXRP66/3XL") so swapped items aren't double-counted as sold COGS
+    text = re.sub(r"\*?\s*(?:ตัวเปลี่ยน|เปลี่ยนเป็น|ส่งเปลี่ยน)[^\n\r]*", "", text)
+
     # Find all SKU matches and their spans
     all_sku_matches = list(sku_pattern.finditer(text))
     if not all_sku_matches:
@@ -589,6 +592,12 @@ def parse_order_message(
             payment_info["cod_amount"] = sales
         else:
             payment_info["transfer_amount"] = sales
+
+    # Exchange top-up (e.g. "เปลี่ยนรุ่นเพิ่มเงิน XRP02/L | โอน : 290"): keep top-up revenue, zero fake COGS/pieces/commission
+    if re.search(r"เปลี่ยน(?:รุ่น|แบบ|สี|ตัว)?เพิ่มเงิน|เพิ่มเงินส่วนต่าง|ส่วนต่างเปลี่ยน", text) and 0 < sales < 600:
+        total_pieces = 0
+        cogs_total = 0.0
+        items = []
 
     # Commission: 10 THB / piece for online admin
     commission = total_pieces * 10.0 if source_channel == "online" else 0.0
