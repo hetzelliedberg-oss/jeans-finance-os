@@ -31,6 +31,8 @@ _FAKE_PHOTO = re.compile(r"ส่งรูป(?:งานจริง|สิน�
 _UNAUTH_DISCOUNT = re.compile(r"จัดราคาพิเศษ|ให้ราคาพิเศษ|ลดพิเศษให้|ลดให้เลย|ราคาพิเศษ.{0,12}ให้เลย|1,?998", re.I)
 _SKU_CODE_RE = re.compile(r"\b(?:XRP|AR|JA|XP)\s*\d{1,3}[A-Z]?\b", re.I)
 _SKU_PREFIX_RE = re.compile(r"(?:รหัส|รุ่น|ตัว)?\s*\b(?:XRP|AR|JA|XP)\s*\d{1,3}[A-Z]?\b", re.I)
+_ADMIN_OOS_RE = re.compile(r"หมดค่ะ|หมดคะ|หมดค่า|หมดแล้ว|หมดสต็อก|หมดสต็อค|ไม่มีไซส์|ไม่มีของ|ขายหมด|ของหมด|ไซส์.{0,12}หมด|สี.{0,12}หมด", re.I)
+_CLAIM_INSTOCK_HOLD_RE = re.compile(r"พร้อมส่ง|มีของ|มีครบ|ล็อก(?:ไซส์|ตัว|ไว้|ให้)|กั๊ก(?:ไว้|ให้)?|เก็บ(?:ไซส์|ตัว|ไว้)ให้|จัดไซส์", re.I)
 
 
 def _dt(s: Any) -> Optional[datetime]:
@@ -66,11 +68,21 @@ def guard_bubbles(messages: List[Dict[str, Any]], bubbles: List[str]) -> Tuple[L
     prev_bot = {re.sub(r"\s+", "", m.get("text") or "") for m in (messages or [])[-14:] if m.get("sender_role") == "bot"}
     mixed = bool(_LONG.search(recent) and _SHORT.search(recent))
     has_multi_color = bool(MULTI_COLOR_RE.search(chat_cur))
-    seen_skus = {re.sub(r"\s+", "", s).upper() for s in _SKU_CODE_RE.findall(chat_cur)}
+    human_cur = " ".join((m.get("text") or "") for m in _cur_msgs if m.get("sender_role") in ("customer", "admin"))
+    seen_skus = {re.sub(r"\s+", "", s).upper() for s in _SKU_CODE_RE.findall(human_cur)}
+    admin_said_oos = any(
+        m.get("sender_role") == "admin"
+        and not _SYS_ADMIN.search(m.get("text") or "")
+        and _ADMIN_OOS_RE.search(m.get("text") or "")
+        for m in _cur_msgs
+    )
     out: List[str] = []
     for b in bubbles or []:
         if _UNAUTH_DISCOUNT.search(b):
             reasons.append("drop:unauthorized_discount")
+            continue
+        if admin_said_oos and _CLAIM_INSTOCK_HOLD_RE.search(b):
+            reasons.append("drop:admin_already_said_oos")
             continue
         b_skus = {re.sub(r"\s+", "", s).upper() for s in _SKU_CODE_RE.findall(b)}
         if b_skus and not b_skus.issubset(seen_skus):

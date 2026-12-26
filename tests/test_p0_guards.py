@@ -81,4 +81,19 @@ assert _o3 and "XRP47" not in _o3[0] and "รุ่นนี้" in _o3[0] and "
 _o4, _r4 = guard_bubbles([{"sender_role": "customer", "text": "สนใจรุ่น XRP70 ค่ะ"}], ["รุ่น XRP47 สวยมากค่ะพี่", "รุ่น XRP70 พร้อมส่งค่ะพี่"])
 assert _o4 == ["รุ่น XRP70 พร้อมส่งค่ะพี่"] and "drop:unseen_sku_hallucination" in _r4, f"T15 WRONG-SKU FAIL: {_o4} {_r4}"
 assert "ตรงกับรหัสร้าน {vis_sku}" not in _app_src, "T15 VISION SKU INJECTION STILL PRESENT"
-print("T13-T15 reply guard + SKU hard-lock + reset wiring OK")
+# 16. Admin OOS Hard-Lock: If human admin already told customer size/item is out of stock, NEVER promise stock/hold & NEVER auto-followup!
+_oos_msgs = [
+    {"sender_role": "customer", "text": "เอาไซส์ XL ค่ะ", "created_at": _now},
+    {"sender_role": "admin", "text": "ไซส์ XL หมดแล้วค่ะพี่", "created_at": _now},
+]
+_o5, _r5 = guard_bubbles(_oos_msgs, ["ไซส์ XL พร้อมส่งค่ะ เดี๋ยวหนูกั๊กไว้ให้เลยนะคะ", "ให้หนูล็อกไซส์ไว้ให้เลยไหมคะ", "ถ้าสนใจดูรุ่นอื่นแจ้งได้นะคะพี่"])
+assert _o5 == ["ถ้าสนใจดูรุ่นอื่นแจ้งได้นะคะพี่"] and "drop:admin_already_said_oos" in _r5, f"T16 ADMIN-OOS GUARD FAIL: {_o5} {_r5}"
+_g16 = grill_conversation(
+    psid="test_oos_fup",
+    customer_name="ลูกค้าทดสอบ",
+    messages=_oos_msgs,
+    conv_meta={"status": "WAITING_REPLY", "branch": "ONLINE"},
+    is_followup=True,
+)
+assert _g16["decision"] == "BLOCK", f"T16 ADMIN-OOS FOLLOWUP FAIL: {_g16}"
+print("T13-T16 reply guard + SKU/Admin-OOS hard-lock + reset wiring OK")

@@ -558,6 +558,25 @@ def grill_conversation(
             "already_covered": covered,
         }
 
+    # 2a-quater-b. Admin-OOS Follow-up Lock: If a human admin ALREADY told the customer the size/item is OUT OF STOCK
+    # in this session, NEVER send an automated sales/hold follow-up promising stock or offering to hold it!
+    if is_followup:
+        _admin_oos_re = re.compile(r"หมดค่ะ|หมดคะ|หมดค่า|หมดแล้ว|หมดสต็อก|หมดสต็อค|ไม่มีไซส์|ไม่มีของ|ขายหมด|ของหมด|ไซส์.{0,12}หมด|สี.{0,12}หมด", re.I)
+        if any(
+            m.get("sender_role") == "admin"
+            and not is_auto_ad_greeting(m.get("text") or "")
+            and _admin_oos_re.search(m.get("text") or "")
+            for m in active_msgs
+        ):
+            return {
+                "decision": "BLOCK",
+                "end_conversation": True,
+                "reason": "Admin already informed customer that size/item is OUT OF STOCK -> NEVER follow up promising stock/hold",
+                "branch": branch,
+                "intent": intent,
+                "already_covered": covered,
+            }
+
     # 2a-quater. Specific stock-out check or multi-item fabric comparison ("M หมดมี L ไหม", "2 ตัวนี้ ผ้าเหมือนกันมั๊ย") ->
     # Escalate to human admin who has live warehouse/fabric knowledge (never guess stock!)
     if not is_followup:
