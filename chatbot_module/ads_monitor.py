@@ -61,6 +61,22 @@ def _fb_err(resp) -> str:
         return f"HTTP {getattr(resp, 'status_code', '?')}"
 
 
+# Owner-approved exact 11 campaigns to run at 07:00 BKK daily (ALL other campaigns MUST stay PAUSED)
+DAILY_0700_WHITELIST_IDS = [
+    "120252284979450040",  # ยอดขาย ซื้อ หมุน โพส 25-11
+    "120252613670470040",  # ยอดขาย ซื้อ หมุน โพส 17-12-69 B
+    "120252650123150040",  # ยอดขาย ซื้อ หมุน โพส 19-12-2026 A
+    "120252739009350040",  # ยอดขาย ทัก หมุน โพส 25-12-69 A
+    "120252634779800040",  # ยอดขาย ซื้อ หมุน โพส 18-12-2026 A
+    "120252738946670040",  # ยอดขาย ซื้อ หมุน โพส 25-12-69 A
+    "120252650168850040",  # ยอดขาย ซื้อ หมุน โพส 19-12-2026 B
+    "120252672352160040",  # ยอดขาย ซื้อ หมุน โพส 21-12-69
+    "120252672398050040",  # ยอดขาย ทัก หมุน โพส 21-12-69
+    "120252613629370040",  # ยอดขาย ทัก หมุน โพส 17-12-69 B
+    "120252650128640040",  # ยอดขาย ทัก หมุน โพส 19-12-2026 A
+]
+
+
 def check_and_reset_spend_cap_0800() -> Dict[str, Any]:
     """DAILY 07:00 BKK ads kick-start (retries every monitor cycle until it FULLY succeeds; window 07:00-09:00):
     1) Reset Ad Account spent counter to 0 (spend_cap_action=reset) and VERIFY the counter really dropped
@@ -152,44 +168,48 @@ def check_and_reset_spend_cap_0800() -> Dict[str, Any]:
                 update_setting("last_spend_cap_money_date", today_str)
                 money_done = True
 
-        # Step 3: kick-start campaigns that ran yesterday (ONLY after the money part is verified OK)
+        # Step 3: Strict 07:00 Whitelist Kick-Start (ONLY after money reset + 10,000 THB cap verified OK)
+        # Turns ON ONLY the owner-approved whitelist campaigns (even if currently PAUSED) and keeps ALL others PAUSED!
         kicked, total_target, failed_ids, target_names = 0, 0, [], []
         if money_done and not kick_done:
-            ids_yday = set()
             try:
-                r_i = requests.get(
-                    f"https://graph.facebook.com/v21.0/{ad_acct}/insights",
-                    params={"level": "campaign", "fields": "campaign_id,spend", "date_preset": "yesterday", "limit": 300, "access_token": tok},
-                    timeout=25,
-                ).json()
-                ids_yday = {x["campaign_id"] for x in (r_i.get("data") or []) if float(x.get("spend") or 0) > 0}
+                wl_raw = settings.get("ads_0700_whitelist_ids")
+                wl_ids = json.loads(wl_raw) if wl_raw else list(DAILY_0700_WHITELIST_IDS)
             except Exception:
-                pass
+                wl_ids = list(DAILY_0700_WHITELIST_IDS)
+            wl_set = {str(x) for x in wl_ids}
+
             r_c = requests.get(
                 f"https://graph.facebook.com/v21.0/{ad_acct}/campaigns",
-                params={"fields": "id,name,status,effective_status,adsets{effective_status}", "limit": 300, "access_token": tok},
+                params={"fields": "id,name,status", "limit": 300, "access_token": tok},
                 timeout=25,
             ).json()
-            targets = []
-            for c in (r_c.get("data") or []):
-                if c.get("status") != "ACTIVE":
-                    continue  # respect campaigns owner / ROAS monitor left PAUSED
-                adsets = (c.get("adsets") or {}).get("data", [])
-                if c["id"] in ids_yday or any(a.get("effective_status") == "ACTIVE" for a in adsets):
-                    targets.append(c)
-            total_target = len(targets)
-            paused_ids = []
-            for c in targets:
-                try:
-                    if _fb_ok(requests.post(f"https://graph.facebook.com/v21.0/{c['id']}", data={"status": "PAUSED", "access_token": tok}, timeout=15)):
-                        paused_ids.append(c["id"])
-                        target_names.append(c.get("name") or c["id"])
-                except Exception:
-                    pass
-            update_setting("campaign_kick_pending", json.dumps(paused_ids))  # persisted BEFORE reopening
-            if paused_ids:
-                time.sleep(5)
-            pending = list(paused_ids)
+            all_camps = r_c.get("data") or []
+            camp_by_id = {str(c["id"]): c for c in all_camps}
+
+            # Ensure ANY non-whitelisted ACTIVE campaign is PAUSED
+            for c in all_camps:
+                cid = str(c["id"])
+                if cid not in wl_set and c.get("status") == "ACTIVE":
+                    try:
+                        requests.post(f"https://graph.facebook.com/v21.0/{cid}", data={"status": "PAUSED", "access_token": tok}, timeout=15)
+                    except Exception:
+                        pass
+
+            # If a whitelisted campaign is already ACTIVE, pause briefly to force Meta delivery kick-start; if PAUSED, directly activate
+            to_reopen = [cid for cid in wl_ids if cid in camp_by_id]
+            total_target = len(to_reopen)
+            for cid in to_reopen:
+                target_names.append(camp_by_id[cid].get("name") or cid)
+                if camp_by_id[cid].get("status") == "ACTIVE":
+                    try:
+                        requests.post(f"https://graph.facebook.com/v21.0/{cid}", data={"status": "PAUSED", "access_token": tok}, timeout=15)
+                    except Exception:
+                        pass
+            update_setting("campaign_kick_pending", json.dumps(to_reopen))
+            if to_reopen:
+                time.sleep(3)
+            pending = list(to_reopen)
             for _ in range(3):
                 nxt = []
                 for cid in pending:
@@ -204,8 +224,8 @@ def check_and_reset_spend_cap_0800() -> Dict[str, Any]:
                 time.sleep(4)
             update_setting("campaign_kick_pending", json.dumps(pending))
             failed_ids = pending
-            kicked = len(paused_ids) - len(pending)
-            if len(paused_ids) == total_target and not pending:
+            kicked = total_target - len(pending)
+            if total_target > 0 and not pending:
                 update_setting("last_campaign_kick_date", today_str)
                 kick_done = True
 

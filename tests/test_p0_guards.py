@@ -96,4 +96,7 @@ _g16 = grill_conversation(
     is_followup=True,
 )
 assert _g16["decision"] == "BLOCK", f"T16 ADMIN-OOS FOLLOWUP FAIL: {_g16}"
-print("T13-T16 reply guard + SKU/Admin-OOS hard-lock + reset wiring OK")
+# 17. Daily 07:00 Ads Whitelist Lock: exact 11 owner-approved campaigns wired in ads_monitor.py
+from ads_monitor import DAILY_0700_WHITELIST_IDS
+assert len(DAILY_0700_WHITELIST_IDS) == 11 and len(set(DAILY_0700_WHITELIST_IDS)) == 11, f"T17 WHITELIST FAIL: {DAILY_0700_WHITELIST_IDS}"
+print("T13-T17 reply guard + SKU/Admin-OOS hard-lock + 07:00 11-campaign whitelist OK")
