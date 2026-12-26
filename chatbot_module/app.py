@@ -2572,6 +2572,39 @@ async def api_myorder_wallet_audit_get(days: int = 30):
     return await asyncio.to_thread(build_wallet_audit_report, days)
 
 
+class MyOrderLookupPayload(BaseModel):
+    queries: List[Dict[str, Any]] = []
+
+
+@app.post("/api/myorder-sync/lookup")
+async def api_myorder_sync_lookup(payload: MyOrderLookupPayload):
+    def _run():
+        from myorder_audit import _load_myorder_rows, _norm_phone, _norm_name
+        rows, _ = _load_myorder_rows("2024-01-01", "2027-01-01")
+        out = []
+        for q in payload.queries:
+            ph = _norm_phone(q.get("phone") or "")
+            l7 = ph[-7:] if len(ph) >= 7 else ""
+            nn = _norm_name(q.get("name") or "")
+            hits = []
+            for r in rows:
+                rph = _norm_phone(r.get("phone") or "")
+                rnn = _norm_name(r.get("customer_name") or "")
+                if (ph and rph == ph) or (l7 and rph.endswith(l7)) or (nn and len(nn) >= 4 and rnn and (nn in rnn or rnn in nn)):
+                    hits.append({
+                        "order_date": r.get("order_date"),
+                        "customer_name": r.get("customer_name"),
+                        "phone": r.get("phone"),
+                        "amount": r.get("amount"),
+                        "tracking_no": r.get("tracking_no"),
+                        "parcel_status": r.get("parcel_status"),
+                        "payment_method": r.get("payment_method"),
+                    })
+            out.append({"query": q, "hits": hits[:10]})
+        return {"ok": True, "total_mo_rows": len(rows), "results": out}
+    return await asyncio.to_thread(_run)
+
+
 @app.get("/api/myorder-vip-retention")
 async def api_myorder_vip_retention():
     def _calc():
