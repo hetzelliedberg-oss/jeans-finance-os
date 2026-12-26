@@ -75,4 +75,10 @@ assert _o2 == ["โปรสี่ส่วน 2 ตัว 2,100 คุ้มม
 _now = datetime.now(timezone.utc).isoformat()
 assert seconds_since_human_admin([{"sender_role": "admin", "text": "ขอชื่อที่อยู่ค่ะ", "created_at": _now}]) < 5
 assert seconds_since_human_admin([{"sender_role": "admin", "text": "คุณทำเครื่องหมายคำสั่งซื้อว่าจัดส่งแล้ว", "created_at": _now}]) is None
-print("T13-T14 reply guard + reset wiring OK")
+# 15. Zero-Hallucination SKU Lock: NEVER emit XRP/AR/JA/XP code unless customer/admin already wrote that exact code in chat
+_o3, _r3 = guard_bubbles([{"sender_role": "customer", "text": "[IMAGE:https://example.com/jeans.jpg]"}], ["XRP47 สวยมากค่ะพี่ ผ้ายืดนิ่มใส่แล้วเพรียว"])
+assert _o3 and "XRP47" not in _o3[0] and "รุ่นนี้" in _o3[0] and "fix:strip_hallucinated_sku" in _r3, f"T15 EMPTY-SKU FAIL: {_o3} {_r3}"
+_o4, _r4 = guard_bubbles([{"sender_role": "customer", "text": "สนใจรุ่น XRP70 ค่ะ"}], ["รุ่น XRP47 สวยมากค่ะพี่", "รุ่น XRP70 พร้อมส่งค่ะพี่"])
+assert _o4 == ["รุ่น XRP70 พร้อมส่งค่ะพี่"] and "drop:unseen_sku_hallucination" in _r4, f"T15 WRONG-SKU FAIL: {_o4} {_r4}"
+assert "ตรงกับรหัสร้าน {vis_sku}" not in _app_src, "T15 VISION SKU INJECTION STILL PRESENT"
+print("T13-T15 reply guard + SKU hard-lock + reset wiring OK")

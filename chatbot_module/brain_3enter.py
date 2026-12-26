@@ -1295,18 +1295,17 @@ def analyze_customer_image_with_gemini(image_url: str) -> Optional[Dict[str, Any
 
         img_bytes = _req.get(image_url, timeout=15).content
         prompt = (
-            "วิเคราะห์รูปภาพที่ลูกค้าส่งมาในแชทร้านยีนส์ Jeans Around เทียบกับแค็ตตาล็อกรุ่นจริงนี้:\n"
-            f"{TOP_SKU_VISUAL_CATALOG}\n\n"
+            "วิเคราะห์รูปภาพที่ลูกค้าส่งมาในแชทร้านยีนส์ Jeans Around\n"
             "ตอบเป็น JSON เท่านั้น: "
             '{"type": "SLIP" | "ADDRESS" | "PRODUCT" | "OTHER", '
             '"extracted_text": "สรุปยอดโอน/ชื่อ-ที่อยู่-เบอร์โทร/ข้อความที่เห็นในภาพ", '
-            '"item_desc": "ระบุทรง สี ลายปักที่เห็นจริง", '
-            '"sku": "รหัส SKU จากแค็ตตาล็อกด้านบนเฉพาะเมื่อมั่นใจ >=85% เท่านั้น ถ้าไม่ชัวร์ให้ใส่ค่าว่าง \"\"", '
+            '"item_desc": "ระบุทรง สี ลายปักที่เห็นจริง (ห้ามใส่รหัส SKU)", '
+            '"sku": "", '
             '"sku_confidence": 0, '
             '"catalog_price": 0, '
             '"visible_price": 0, '
             '"amount": 0} '
-            "กฎเหล็ก: ห้ามเดารหัส SKU ถ้าไม่เหมือนจุดเด่นชัดเจน (<85% ให้ใส่ sku=\"\"), visible_price ใส่เฉพาะเลขราคาที่เห็นเขียนในภาพจริง!"
+            "กฎเหล็ก: ห้ามเดารหัส SKU (เช่น XRP/AR/JA) จากภาพเด็ดขาด ให้ใส่ sku=\"\" เสมอ! visible_price ใส่เฉพาะเลขราคาที่เห็นเขียนในภาพจริงเท่านั้น!"
         )
         for cand_model in dict.fromkeys([model_name, "gemini-2.5-flash"]):
             for api_key in api_keys:
