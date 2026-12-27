@@ -199,18 +199,11 @@ async def process_customer_turn(psid: str, trigger_type: str = "INSTANT_REPLY") 
 
             if vision and v_type == "PRODUCT":
                 item_desc = (vision.get("item_desc") or vision.get("extracted_text") or "กางเกงยีนส์ปักฉลุ").strip()
-                vis_sku = (vision.get("sku") or "").strip().upper()
-                vis_conf = int(vision.get("sku_confidence") or 0)
                 vis_price = int(vision.get("visible_price") or vision.get("amount") or 0)
-                cat_price = int(vision.get("catalog_price") or 0)
-                valid_prices = (990, 1090, 1100, 1190, 1290, 1390, 1590, 1950, 1999, 2100, 2200, 2300, 2400)
-                if vis_sku and vis_conf >= 85:
-                    eff_p = vis_price if vis_price in valid_prices else (cat_price if cat_price in valid_prices else 0)
-                    sku_note = f"ตรงกับรหัสร้าน {vis_sku} ({item_desc})"
-                    price_note = f"ราคา {eff_p:,} บาท" if eff_p else "ไม่เห็นราคาชัด ห้ามเดาราคาเอง"
-                else:
-                    sku_note = f"{item_desc} (ยังไม่คอนเฟิร์มรหัส SKU ห้ามเดารหัสเอง)"
-                    price_note = f"ราคาที่เห็นในรูป {vis_price:,} บาท" if vis_price in valid_prices else "ในรูปไม่ได้เขียนราคาไว้ (ห้ามเดาราคาเอง ให้ชมรุ่นที่เห็นและถามเอว/สะโพกเพื่อเช็กไซส์พร้อมส่งทันที)"
+                valid_prices = (990, 999, 1090, 1100, 1190, 1290, 1390, 1590, 1950, 1999, 2100, 2200, 2300, 2400)
+                # ZERO-HALLUCINATION LOCK: NEVER guess or inject SKU codes from customer photos!
+                sku_note = f"{item_desc} (ห้ามเดาหรือเอ่ยรหัส SKU ใดๆ เด็ดขาด ให้เรียกแค่ 'รุ่นนี้' หรือ 'ตัวนี้')"
+                price_note = f"ราคาที่เห็นในรูป {vis_price:,} บาท" if vis_price in valid_prices else "ในรูปไม่ได้เขียนราคาไว้ (ห้ามเดาราคาเอง ให้ชมรุ่นที่เห็นและถามเอว/สะโพกเพื่อเช็กไซส์พร้อมส่งทันที)"
                 messages = list(messages) + [{
                     "sender_role": "customer",
                     "text": f"ลูกค้าส่งรูปสินค้าเข้ามาดู: {sku_note} | {price_note}",
@@ -425,6 +418,32 @@ async def process_customer_turn(psid: str, trigger_type: str = "INSTANT_REPLY") 
             ad_post_text = f"{vip_note}\n{ad_post_text}".strip()
 
         if trigger_type == "INSTANT_REPLY":
+            # RED FLAG ALERT: Instantly notify Telegram group if a customer with past 'พัสดุตีกลับ' messages the page!
+            try:
+                _ret_seen = globals().setdefault("_RETURNED_REDFLAG_SEEN", set())
+                _ret_key = (psid, datetime.now(timezone(timedelta(hours=7))).strftime("%Y-%m-%d"))
+                if _ret_key not in _ret_seen:
+                    _ph_cand = (prev_ord.get("phone") if prev_ord else "") or ""
+                    if not _ph_cand:
+                        _m_ph = re.search(r"0[689]\d{8}", " ".join((m.get("text") or "") for m in messages[-8:]))
+                        _ph_cand = _m_ph.group(0) if _m_ph else ""
+                    from myorder_audit import find_returned_customer_history
+                    _ret_hits = await asyncio.to_thread(find_returned_customer_history, conv.get("customer_name") or "", _ph_cand)
+                    if _ret_hits:
+                        _ret_seen.add(_ret_key)
+                        _ret_sum = ", ".join(f"{x.get('order_date','')} ฿{int(x.get('amount') or 0):,} ({x.get('tracking_no') or '-'})" for x in _ret_hits[:3])
+                        _last_txt = next(((m.get("text") or "")[:100] for m in reversed(messages) if m.get("sender_role") == "customer"), "")
+                        await asyncio.to_thread(
+                            notify_admins_boss_mode,
+                            branch,
+                            conv.get("customer_name", "ลูกค้า"),
+                            psid,
+                            "FRAUD_ALERT",
+                            _last_txt,
+                            f"🚨 RED FLAG ลูกค้าเคยตีกลับ {len(_ret_hits)} ครั้ง [{_ret_sum}] ทักแชทเข้ามา! (ระวังส่ง COD — แนะนำให้โอนก่อน)",
+                        )
+            except Exception as _re_err:
+                print(f"[ReturnRedFlag] warn: {_re_err}")
             # 1-second instant reply on new chats! 12s dedup prevents 3x-6x spam bursts (Sribuhom / Bom Simaporn fix)
             _lbt = parse_iso_dt(conv.get("last_bot_msg_at"))
             if _lbt and (datetime.now(timezone.utc) - _lbt).total_seconds() < 12:
