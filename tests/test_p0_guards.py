@@ -161,4 +161,15 @@ assert "check_and_run_autonomous_schedules" in _app_src and "myorder_pending_com
 _ext_bg = open(os.path.join(ROOT, "myorder_auto_audit_ext", "background.js"), encoding="utf-8").read()
 _ext_mf = open(os.path.join(ROOT, "myorder_auto_audit_ext", "manifest.json"), encoding="utf-8").read()
 assert "jeans-finance-os-v3.onrender.com" in _ext_bg and '"2.8.0"' in _ext_mf, "T22 EXT V2.8 V3 URL LOCK FAIL"
-print("T13-T22 ALL GUARDS + OMNI-RED-FLAG BRAIN + AUTONOMOUS 24/7 CFO AGENT OK")
+# 23. Strict Owner-Only Privacy Lock (ZERO profit/sales/ads/3way/self-upgrade sent to Office Lopburi -5519732256!) + Thailand Post Cloud Tracker
+_cfo_src = open(os.path.join(ROOT, "chatbot_module", "autonomous_cfo_agent.py"), encoding="utf-8").read()
+_s3_src = open(os.path.join(ROOT, "chatbot_module", "stock_3way_audit.py"), encoding="utf-8").read()
+assert "5519732256" not in _cfo_src and "OFFICE_LOPBURI" not in _cfo_src, "T23 CFO PROFIT PRIVACY BREACH!"
+assert "5519732256" not in _am_src and "OFFICE_LOPBURI" not in _am_src, "T23 ADS SPEND PRIVACY BREACH!"
+assert "5519732256" not in _s3_src and "OFFICE_LOPBURI" not in _s3_src, "T23 STOCK 3WAY PRIVACY BREACH!"
+from thaipost_cloud_tracker import map_thaipost_status
+assert map_thaipost_status("501", "นำจ่ายสำเร็จ") == "รับพัสดุ"
+assert map_thaipost_status("401", "นำจ่ายไม่สำเร็จ") == "นำจ่ายไม่สำเร็จ"
+assert map_thaipost_status("203", "ส่งคืนผู้ฝาก") == "พัสดุตีกลับ"
+assert map_thaipost_status("206", "ถึงที่ทำการไปรษณีย์") == "พัสดุถึงสาขาปลายทาง"
+print("T13-T23 ALL GUARDS + OWNER-ONLY PRIVACY LOCK + CLOUD THAIPOST TRACKER OK")

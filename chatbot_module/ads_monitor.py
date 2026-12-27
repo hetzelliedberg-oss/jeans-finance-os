@@ -16,15 +16,13 @@ OPS_ALERT_COOLDOWN_SEC = 4 * 3600
 
 
 def _notify_ads_paused(text: str) -> None:
+    """OWNER-ONLY privacy lock: Ads spend, budget, ROAS & cap alerts NEVER go to staff/Office Lopburi group!"""
     bot_token = os.getenv("TELEGRAM_BOT_TOKEN", "")
     if not bot_token:
         return
-    targets = list(get_admin_dm_ids())
-    office_id = os.getenv("TELEGRAM_OFFICE_LOPBURI_CHAT_ID", "-5519732256").strip()
-    if office_id and office_id not in targets:
-        targets.append(office_id)
-    for cid in targets:
-        _send_tg(bot_token, cid, text)
+    owner_id = (get_settings().get("TELEGRAM_OWNER_ID") or os.getenv("TELEGRAM_OWNER_ID", "") or "2146749969").strip()
+    if owner_id:
+        _send_tg(bot_token, owner_id, text)
 
 
 def _extract_roas(ins: Dict[str, Any], spend: float) -> float:

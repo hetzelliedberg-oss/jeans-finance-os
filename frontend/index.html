@@ -105,6 +105,7 @@
         <span class="text-slate-500">กำลังโหลดสถานะซิงก์ MyOrder & Red Flag...</span>
       </div>
       <div class="flex items-center gap-2">
+        <button id="btnSetThaiPostTok" onclick="promptThaiPostToken()" class="px-2.5 py-1 rounded-md bg-slate-800 hover:bg-slate-700 text-amber-300 border border-amber-500/30 font-medium transition whitespace-nowrap" title="ใส่ Token ฟรีจาก track.thailandpost.co.th/developer เพื่ออัปเดตสถานะพัสดุ 24/7 แม้ปิดคอม">📮 ตั้งค่าไปรษณีย์ 24/7</button>
         <button id="btnRunAutoAuditNow" onclick="runAutonomousAuditNow()" class="px-2.5 py-1 rounded-md bg-indigo-600/90 hover:bg-indigo-500 text-white font-semibold transition whitespace-nowrap">⚡ รัน Auto-Audit + ส่งสรุป TG</button>
       </div>
     </div>
@@ -1982,8 +1983,25 @@ xrp55 2 ตัว
         const flagBadge = ((o14.total_omni_flags || 0) + urgCnt) > 0
           ? `<span class="text-rose-300 font-semibold cursor-pointer underline" onclick="switchTab('orders'); setMoFilter('REDFLAG');">🚩 Red Flag 14วัน: ${o14.total_omni_flags || 0} • กีฟตามด่วน: ${urgCnt} • เคลม COD เดือนนี้ ฿${Number(u.claim_cod_214_month || 0).toLocaleString()}</span>`
           : `<span class="text-emerald-400">✅ 14วันล่าสุดสะอาด ไม่มี Red Flag</span>`;
-        el.innerHTML = `<span class="inline-flex items-center gap-1.5 text-emerald-400 font-semibold"><span class="w-2 h-2 rounded-full bg-emerald-400"></span>🤖 AI CFO & Audit 24/7</span> ${syncBadge} <span class="text-slate-600">|</span> ${flagBadge} <span class="text-slate-600 hidden md:inline">|</span> <span class="text-slate-400 hidden md:inline">⏰ Auto Brief TG: 12:00 / 18:00 / 22:30</span>`;
+        const tpBtn = document.getElementById("btnSetThaiPostTok");
+        if (tpBtn && d.thaipost_cloud_enabled) {
+          tpBtn.className = "px-2.5 py-1 rounded-md bg-emerald-950/80 hover:bg-emerald-900 text-emerald-300 border border-emerald-500/40 font-medium transition whitespace-nowrap";
+          tpBtn.innerText = "📮 ไปรษณีย์ 24/7 ON";
+        }
+        el.innerHTML = `<span class="inline-flex items-center gap-1.5 text-emerald-400 font-semibold"><span class="w-2 h-2 rounded-full bg-emerald-400"></span>🤖 AI CFO & Audit 24/7</span> ${syncBadge} <span class="text-slate-600">|</span> ${flagBadge} <span class="text-slate-600 hidden md:inline">|</span> <span class="text-slate-400 hidden md:inline">⏰ Auto Brief TG (เจ้าของเท่านั้น): 12:00 / 18:00 / 22:30</span>`;
       } catch (e) {}
+    }
+
+    async function promptThaiPostToken() {
+      const tok = window.prompt("วาง Thailand Post API Token ฟรี (ขอได้ที่ https://track.thailandpost.co.th/developer)\nใส่ครั้งเดียว Render จะอัปเดตสถานะพัสดุ WA/WB 24/7 แม้ปิดคอม:");
+      if (tok === null) return;
+      const r = await fetch("/chatbot/api/thaipost-token", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ token: tok.trim() }) });
+      const d = await r.json();
+      if (d.configured) {
+        await fetch("/chatbot/api/thaipost-cloud-sync?force=true", { method: "POST" });
+        alert("✅ เปิดซิงก์สถานะไปรษณีย์ไทย 24/7 บน Cloud แล้ว (ปิดคอมได้ 100%)");
+      }
+      loadAutonomousStatus();
     }
 
     async function runAutonomousAuditNow() {

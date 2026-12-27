@@ -64,10 +64,13 @@ def get_autonomous_status() -> Dict[str, Any]:
     m_start = now.strftime("%Y-%m-01")
     fin_path = _get_fin_hub_path()
 
+    from thaipost_cloud_tracker import get_thaipost_api_key
     out: Dict[str, Any] = {
         "ok": True,
         "agent_mode": "AUTONOMOUS_24_7",
         "server_time_bkk": now.strftime("%Y-%m-%d %H:%M:%S"),
+        "thaipost_cloud_enabled": bool(get_thaipost_api_key()),
+        "last_thaipost_cloud_sync": get_settings().get("last_thaipost_cloud_sync") or None,
         "myorder_last_sync": None,
         "myorder_stale_mins": None,
         "myorder_total_rows": 0,
@@ -234,7 +237,13 @@ def build_cfo_audit_brief(slot_label: str = "Auto Brief", target_date: str = "")
 
 
 def run_full_autonomous_cycle_now(send_telegram: bool = True, slot_label: str = "On-Demand") -> Dict[str, Any]:
-    """Run full movement_watch + 3-way stock check + executive CFO brief immediately."""
+    """Run 24/7 Cloud Thailand Post sync + movement_watch + 3-way stock check + executive CFO brief immediately."""
+    tp_res: Dict[str, Any] = {}
+    try:
+        from thaipost_cloud_tracker import sync_active_parcels_from_thaipost
+        tp_res = sync_active_parcels_from_thaipost(force=True)
+    except Exception:
+        pass
     from movement_watch import run_movement_watch
     mw = run_movement_watch()
     try:
@@ -244,7 +253,7 @@ def run_full_autonomous_cycle_now(send_telegram: bool = True, slot_label: str = 
         pass
     brief = build_cfo_audit_brief(slot_label=slot_label)
     sent = _send_owner_tg(brief) if send_telegram else False
-    return {"ok": True, "sent_telegram": sent, "movement_watch": mw, "status": get_autonomous_status(), "brief_preview": brief[:1200]}
+    return {"ok": True, "sent_telegram": sent, "thaipost_sync": tp_res, "movement_watch": mw, "status": get_autonomous_status(), "brief_preview": brief[:1200]}
 
 
 def check_and_run_autonomous_schedules() -> Dict[str, Any]:
@@ -253,6 +262,15 @@ def check_and_run_autonomous_schedules() -> Dict[str, Any]:
     td = now.strftime("%Y-%m-%d")
     st = get_settings()
     actions: List[str] = []
+
+    # 0. Cloud-Direct 24/7 Thailand Post Tracking Sync (runs even when ALL PCs are OFF; self-throttled to 30m)
+    try:
+        from thaipost_cloud_tracker import sync_active_parcels_from_thaipost
+        tp = sync_active_parcels_from_thaipost(force=False)
+        if tp.get("updated"):
+            actions.append(f"thaipost_updated:{tp['updated']}")
+    except Exception:
+        pass
 
     # 1. Three Daily Autonomous CFO & Audit Briefings: 12:00, 18:00, 22:30 BKK
     slots = [

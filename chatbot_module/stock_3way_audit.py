@@ -422,11 +422,9 @@ def check_stock_3way_auto_alert() -> Dict[str, Any]:
     from telegram_notifier import _send_tg
     tok = os.getenv("TELEGRAM_BOT_TOKEN", "")
     if tok:
+        # OWNER-ONLY privacy lock: 3-Way stock/audit reports NEVER go to staff group automatically!
         owner_id = (st.get("TELEGRAM_OWNER_ID") or os.getenv("TELEGRAM_OWNER_ID", "") or "2146749969").strip()
-        office_id = (st.get("TELEGRAM_OFFICE_LOPBURI_CHAT_ID") or os.getenv("TELEGRAM_OFFICE_LOPBURI_CHAT_ID", "-5519732256")).strip()
         _send_tg(tok, owner_id, msg)
-        if office_id and office_id != owner_id:
-            _send_tg(tok, office_id, msg)
     return {"ok": True, "alerted": True, "flags": len(rep["red_flags"])}
 
 
@@ -469,9 +467,7 @@ def check_stock_3way_realtime() -> Dict[str, Any]:
     from telegram_notifier import _send_tg
     tok = os.getenv("TELEGRAM_BOT_TOKEN", "")
     if tok:
+        # OWNER-ONLY privacy lock: 3-Way stock/audit reports NEVER go to staff group automatically!
         owner_id = (st.get("TELEGRAM_OWNER_ID") or os.getenv("TELEGRAM_OWNER_ID", "") or "2146749969").strip()
-        office_id = (st.get("TELEGRAM_OFFICE_LOPBURI_CHAT_ID") or os.getenv("TELEGRAM_OFFICE_LOPBURI_CHAT_ID", "-5519732256")).strip()
         _send_tg(tok, owner_id, msg)
-        if office_id and office_id != owner_id:
-            _send_tg(tok, office_id, msg)
     return {"ok": True, "alerted": True, "new": len(new_flags), "digest": send_digest}

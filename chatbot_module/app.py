@@ -1322,9 +1322,10 @@ async def _run_midnight_self_upgrade() -> Dict[str, Any]:
                 except Exception:
                     continue
 
+    # OWNER-ONLY privacy lock: 00:00 AI Self-Upgrade summary goes ONLY to Owner DM (never staff group!)
     tok = os.getenv("TELEGRAM_BOT_TOKEN", "")
-    office_cid = (os.getenv("TELEGRAM_OFFICE_LOPBURI_CHAT_ID", "-5519732256") or "-5519732256").strip()
-    if tok and office_cid:
+    owner_cid = (get_settings().get("TELEGRAM_OWNER_ID") or os.getenv("TELEGRAM_OWNER_ID", "") or "2146749969").strip()
+    if tok and owner_cid:
         summary_txt = (
             f"🧠 <b>[00:00 AI Self-Upgrade Report]</b>\n"
             f"• ตรวจแชทจริง: {len(convs)} แชท | พบแอดมินแก้ AI: {len(admin_fix_samples)} | ปิดคู่ 2 ตัว: {len(win_samples)}\n"
@@ -1334,7 +1335,7 @@ async def _run_midnight_self_upgrade() -> Dict[str, Any]:
             await asyncio.to_thread(
                 _req.post,
                 f"https://api.telegram.org/bot{tok}/sendMessage",
-                json={"chat_id": office_cid, "text": summary_txt, "parse_mode": "HTML"},
+                json={"chat_id": owner_cid, "text": summary_txt, "parse_mode": "HTML"},
                 timeout=10,
             )
         except Exception:
@@ -2619,8 +2620,8 @@ async def _send_myorder_audit_telegram(report: Dict[str, Any]) -> bool:
     for rt in (report.get("returned") or [])[:5]:
         lines.append(f"  📦 ตีกลับ: {rt.get('customer_name')} ({rt.get('tracking_no')}) {rt.get('parcel_status')}")
     try:
-        from telegram_notifier import send_telegram_text
-        return await send_telegram_text("\n".join(lines))
+        from autonomous_cfo_agent import _send_owner_tg
+        return await asyncio.to_thread(_send_owner_tg, "\n".join(lines))
     except Exception as e:
         logger.warning("MyOrder audit Telegram alert error: %s", e)
         return False
@@ -2836,7 +2837,7 @@ async def api_audit_factory(days: int = 7, date_from: Optional[str] = None, date
 @app.post("/api/audit-factory/telegram")
 async def api_audit_factory_telegram(days: int = 7):
     from myorder_audit import run_audit_factory
-    from telegram_notifier import send_telegram_text
+    from autonomous_cfo_agent import _send_owner_tg
     bkk_now = datetime.now(BKK_TZ)
     d_to = bkk_now.strftime("%Y-%m-%d")
     d_from = f"{bkk_now.year}-01-01" if days >= 300 else (bkk_now - timedelta(days=max(1, int(days)) - 1)).strftime("%Y-%m-%d")
@@ -2857,8 +2858,21 @@ async def api_audit_factory_telegram(days: int = 7):
         lines.append(f"  💰 โอนตกหล่น: {x['order_date']} {x['customer_name']} ({x['phone']}) ฿{x['amount']:,}")
     for x in (fac["buckets"]["stuck_printed"] or [])[:5]:
         lines.append(f"  📦 ค้างส่ง: {x['order_date']} {x['customer_name']} ({x['tracking_no']}) ฿{x['amount']:,}")
-    ok = await send_telegram_text("\n".join(lines))
+    ok = await asyncio.to_thread(_send_owner_tg, "\n".join(lines))
     return {"ok": ok, "summary": s, "counts": c}
+
+
+@app.post("/api/thaipost-cloud-sync")
+async def api_thaipost_cloud_sync(force: bool = True):
+    from thaipost_cloud_tracker import sync_active_parcels_from_thaipost
+    return await asyncio.to_thread(sync_active_parcels_from_thaipost, force)
+
+
+@app.post("/api/thaipost-token")
+async def api_set_thaipost_token(payload: Dict[str, Any]):
+    tok = str(payload.get("token") or "").strip()
+    update_setting("THAIPOST_API_TOKEN", tok)
+    return {"ok": True, "configured": bool(tok)}
 
 
 @app.get("/api/stock-3way-audit")
@@ -2874,7 +2888,7 @@ async def api_stock_3way_audit_telegram(chat_id: Optional[str] = None):
     rep = await asyncio.to_thread(run_stock_3way_audit, True)
     msg = format_stock_3way_telegram(rep)
     tok = os.getenv("TELEGRAM_BOT_TOKEN", "")
-    target = (chat_id or get_settings().get("TELEGRAM_OFFICE_LOPBURI_CHAT_ID") or os.getenv("TELEGRAM_OFFICE_LOPBURI_CHAT_ID", "-5519732256")).strip()
+    target = (chat_id or get_settings().get("TELEGRAM_OWNER_ID") or os.getenv("TELEGRAM_OWNER_ID", "2146749969")).strip()
     ok = bool(tok and _send_tg(tok, target, msg))
     return {"ok": ok, "sent_to": target, "summary": rep.get("summary"), "red_flags": rep.get("red_flags")}
 
