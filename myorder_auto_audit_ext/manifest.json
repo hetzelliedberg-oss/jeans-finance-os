@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Jeans Around — MyOrder Auto-Audit Sync",
-  "version": "2.4.0",
+  "version": "2.7.0",
   "description": "Fast direct real-time MyOrder sync with all 16 parcel statuses (incl. ตีกลับ/มีปัญหา/จ่ายเงิน COD/รับพัสดุ).",
   "permissions": ["alarms", "storage"],
   "host_permissions": [

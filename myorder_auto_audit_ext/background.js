@@ -32,9 +32,9 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   }
 });
 
-// Fast direct sync every 5 min on active MyOrder tab + remote command poll every 30s
-chrome.alarms.create("myorder_fast_sync", { periodInMinutes: 5 });
-chrome.alarms.create("myorder_cmd_poll", { periodInMinutes: 0.5 });
+// Bandwidth-saver: sync every 15 min on active MyOrder tab + remote command poll every 2 min (-75% egress)
+chrome.alarms.create("myorder_fast_sync", { periodInMinutes: 15 });
+chrome.alarms.create("myorder_cmd_poll", { periodInMinutes: 2 });
 
 chrome.alarms.onAlarm.addListener(async (alarm) => {
   const tabs = await chrome.tabs.query({ url: ["https://*.myorder.ai/*", "https://myorder.ai/*"] });
