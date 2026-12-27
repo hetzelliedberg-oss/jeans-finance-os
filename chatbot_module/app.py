@@ -302,6 +302,26 @@ async def process_customer_turn(psid: str, trigger_type: str = "INSTANT_REPLY") 
                 (m.get("text", "") for m in reversed(messages) if m.get("sender_role") == "customer"),
                 "",
             )
+            # Zero-silence Auto-Tracking Assist: if customer asks about parcel/delivery/exchange shipping status,
+            # look up REAL tracking in myorder_sync or send warm instant reassurance while alerting staff!
+            auto_trk_reply = ""
+            if (not is_followup) and re.search(r"(เลขพัสดุ|ส่งหรือยัง|ส่งรึยัง|ส่งยัง|ส่งมาหรือยัง|ส่งคืนมาให้รึยัง|ส่งคืนมาหรือยัง|ตามของ|ถึงไหนแล้ว|เช็กพัสดุ|เช็คพัสดุ)", last_cust_msg or ""):
+                try:
+                    from myorder_audit import find_latest_parcel_for_customer
+                    cust_ph_m = re.search(r"0[689]\d[\s\-]?\d{3}[\s\-]?\d{4}", " ".join(m.get("text", "") for m in messages[-12:]))
+                    cust_ph = cust_ph_m.group(0) if cust_ph_m else ""
+                    p_hit = find_latest_parcel_for_customer(conv.get("customer_name") or "", cust_ph, days=21)
+                    if p_hit and p_hit.get("tracking_no"):
+                        st_txt = p_hit.get("parcel_status") or "เตรียมจัดส่ง"
+                        auto_trk_reply = f"เช็กให้แล้วค่ะพี่ เลขพัสดุ {p_hit['tracking_no']} (รอบ {p_hit.get('order_date','')}) สถานะล่าสุด: {st_txt} ค่ะ 🙏"
+                    else:
+                        auto_trk_reply = "ได้รับข้อความแล้วค่ะพี่ เดี๋ยวหนูรีบเช็กรอบจัดส่งกับคลังแล้วแจ้งเลขพัสดุกลับให้นะคะ 🙏"
+                    if auto_trk_reply and get_bool_setting("auto_pilot_enabled", True) and not get_bool_setting("dry_run_mode", False):
+                        sent_ok = await asyncio.to_thread(meta_client.send_message, psid, auto_trk_reply)
+                        if sent_ok:
+                            add_message(f"bot_trk_{int(time.time()*1000)}", psid, "bot", auto_trk_reply, "")
+                except Exception:
+                    auto_trk_reply = ""
             upsert_conversation(
                 {
                     "psid": psid,
@@ -317,10 +337,10 @@ async def process_customer_turn(psid: str, trigger_type: str = "INSTANT_REPLY") 
                 psid,
                 decision,
                 last_cust_msg,
-                grill["reason"],
+                grill["reason"] + (f" | AI ตอบกลับแล้ว: {auto_trk_reply[:60]}" if auto_trk_reply else ""),
             )
-            log_grill(psid, conv.get("customer_name", "ลูกค้า"), trigger_type, decision, grill["reason"], [])
-            return {"decision": decision, "reason": grill["reason"]}
+            log_grill(psid, conv.get("customer_name", "ลูกค้า"), trigger_type, decision, grill["reason"], [auto_trk_reply] if auto_trk_reply else [])
+            return {"decision": decision, "reason": grill["reason"], "auto_trk_reply": auto_trk_reply}
 
         # Generate 3-Enter bubbles (fetch full Ad post caption/price so reply matches exact post)
         stage = int(conv.get("followup_stage") or 0)
@@ -1292,7 +1312,7 @@ async def _run_midnight_self_upgrade() -> Dict[str, Any]:
             f"แชทที่ปิดอัพเซล 2 ตัวสำเร็จ ({len(win_samples)}):\n" + ("\n".join(win_samples) or "(ไม่มี)")
         )
         payload = {"contents": [{"parts": [{"text": prompt}]}], "generationConfig": {"temperature": 0.0, "responseMimeType": "application/json", "maxOutputTokens": 450}}
-        models_try = [m for m in dict.fromkeys(["gemini-3.8-flash", "gemini-3.7-flash", os.getenv("GEMINI_MODEL", "gemini-2.5-flash").strip() or "gemini-2.5-flash", "gemini-2.5-flash"]) if m]
+        models_try = [m for m in dict.fromkeys([os.getenv("GEMINI_MODEL", "gemini-2.5-flash").strip() or "gemini-2.5-flash", "gemini-2.5-flash", "gemini-2.5-flash-lite"]) if m]
         done_llm = False
         for model in models_try:
             if done_llm:

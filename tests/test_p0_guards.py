@@ -172,4 +172,14 @@ assert map_thaipost_status("501", "นำจ่ายสำเร็จ") == "�
 assert map_thaipost_status("401", "นำจ่ายไม่สำเร็จ") == "นำจ่ายไม่สำเร็จ"
 assert map_thaipost_status("203", "ส่งคืนผู้ฝาก") == "พัสดุตีกลับ"
 assert map_thaipost_status("206", "ถึงที่ทำการไปรษณีย์") == "พัสดุถึงสาขาปลายทาง"
-print("T13-T23 ALL GUARDS + OWNER-ONLY PRIVACY LOCK + CLOUD THAIPOST TRACKER OK")
+# 24. AI Solo-Closer Speed & Zero-Contradiction Guard: no dead 404 Gemini models, no stale shirt/10%-20%/50B prompts, COD-Fallback Rescue & Auto-Tracking wired
+_b3_src = open(os.path.join(ROOT, "chatbot_module", "brain_3enter.py"), encoding="utf-8").read()
+assert 'model_order = [\n                "gemini-2.5-flash",' in _b3_src, "T24 PRIMARY MODEL MUST BE gemini-2.5-flash!"
+for _dead_m in ("gemini-3.7-flash", "gemini-3.6-flash", "gemini-3.5-flash"):
+    assert _dead_m not in _b3_src and _dead_m not in _app_src, f"T24 DEAD 404 GEMINI MODEL STILL PRESENT: {_dead_m}"
+assert "gemini-3.8-flash" not in _app_src, "T24 DEAD 404 GEMINI MODEL IN APP.PY!"
+for _stale_p in ("โปรหน้าร้าน 10%-20%", "เซตเสื้อ 1,590", "แถมฟรีเสื้อ 1 ตัว", "คิดค่าบริการ 50 บาท"):
+    assert _stale_p not in _b3_src, f"T24 STALE CONTRADICTORY PROMPT STILL PRESENT: {_stale_p}"
+assert "COD-Fallback Rescue" in _b3_src, "T24 COD-FALLBACK RESCUE MISSING"
+assert "find_latest_parcel_for_customer" in _app_src and "find_latest_parcel_for_customer" in _ma_src, "T24 AUTO-TRACKING ASSIST MISSING"
+print("T13-T24 ALL GUARDS + ZERO-404 FAST AI SOLO-CLOSER + COD RESCUE + AUTO-TRACKING OK")

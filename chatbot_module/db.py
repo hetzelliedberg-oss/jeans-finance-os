@@ -252,9 +252,9 @@ def init_db() -> None:
             "poll_interval_sec": "2",
             "followup_delays_min": os.getenv(
                 "FOLLOWUP_DELAYS_MIN",
-                "15,30,45,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60",
+                "5,10,15,25,45,60,120,180,240,360,480,720,1080,1380",
             ),
-            "max_auto_followups": os.getenv("MAX_AUTO_FOLLOWUPS", "20"),
+            "max_auto_followups": os.getenv("MAX_AUTO_FOLLOWUPS", "14"),
             "gemini_model": env_model,
             "last_learn_at": "",
         }

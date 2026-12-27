@@ -178,6 +178,38 @@ def find_returned_customer_history(customer_name: str = "", phone: str = "") -> 
             pass
 
 
+def find_latest_parcel_for_customer(customer_name: str = "", phone: str = "", days: int = 21) -> Optional[Dict[str, Any]]:
+    """Zero-egress lookup in myorder_sync for a customer's latest real parcel (last N days) so AI never leaves tracking queries on Read!"""
+    ph = _norm_phone(phone)
+    nm = _norm_name(customer_name)
+    if not ph and len(nm) < 4:
+        return None
+    conn, ok = _get_persistent_conn()
+    if not ok or conn is None:
+        return None
+    try:
+        d_from = (datetime.now(BKK_TZ) - timedelta(days=max(1, days))).strftime("%Y-%m-%d")
+        rows = conn.execute(
+            "SELECT order_date, customer_name, phone, tracking_no, parcel_status, amount FROM myorder_sync "
+            "WHERE order_date >= ? AND tracking_no != '' AND parcel_status NOT LIKE '%ยกเลิก%' "
+            "ORDER BY order_date DESC LIMIT 1500",
+            (d_from,),
+        ).fetchall()
+        for r in rows:
+            r_ph = _norm_phone(r["phone"] or "")
+            r_nm = _norm_name(r["customer_name"] or "")
+            if (ph and len(ph) >= 9 and r_ph == ph) or (len(nm) >= 4 and r_nm and (nm == r_nm or (len(nm) >= 6 and (nm in r_nm or r_nm in nm)))):
+                return dict(r)
+        return None
+    except Exception:
+        return None
+    finally:
+        try:
+            conn.close()
+        except Exception:
+            pass
+
+
 def _upsert_myorder_rows_to_conn(conn: sqlite3.Connection, orders_in: List[Dict[str, Any]], now_iso: str) -> int:
     _ensure_myorder_tables(conn)
     count = 0
