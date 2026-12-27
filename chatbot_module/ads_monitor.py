@@ -177,19 +177,27 @@ def check_and_reset_spend_cap_0800() -> Dict[str, Any]:
                 wl_ids = list(DAILY_0700_WHITELIST_IDS)
             wl_set = {str(x) for x in wl_ids}
 
-            # Ensure ANY non-whitelisted ACTIVE campaign across the ENTIRE account is PAUSED (filtered directly by Meta)
-            r_act = requests.get(
-                f"https://graph.facebook.com/v21.0/{ad_acct}/campaigns",
-                params={"fields": "id,name,status", "filtering": json.dumps([{"field": "campaign.configured_status", "operator": "IN", "value": ["ACTIVE"]}]), "limit": 200, "access_token": tok},
-                timeout=25,
-            ).json()
-            for c in (r_act.get("data") or []):
-                cid = str(c["id"])
-                if cid not in wl_set:
-                    try:
-                        requests.post(f"https://graph.facebook.com/v21.0/{cid}", data={"status": "PAUSED", "access_token": tok}, timeout=15)
-                    except Exception:
-                        pass
+            # Ensure ANY non-whitelisted ACTIVE campaign across ALL pages is PAUSED (Meta requires field='effective_status')
+            _act_url = f"https://graph.facebook.com/v21.0/{ad_acct}/campaigns"
+            _act_params = {
+                "fields": "id,name,status",
+                "filtering": json.dumps([{"field": "effective_status", "operator": "IN", "value": ["ACTIVE"]}]),
+                "limit": 100,
+                "access_token": tok,
+            }
+            for _pg in range(5):
+                r_act = requests.get(_act_url, params=_act_params, timeout=25).json()
+                for c in (r_act.get("data") or []):
+                    cid = str(c["id"])
+                    if cid not in wl_set:
+                        try:
+                            requests.post(f"https://graph.facebook.com/v21.0/{cid}", data={"status": "PAUSED", "access_token": tok}, timeout=15)
+                        except Exception:
+                            pass
+                _nxt = (r_act.get("paging") or {}).get("next")
+                if not _nxt:
+                    break
+                _act_url, _act_params = _nxt, None
 
             # Fetch exact status of ONLY our whitelisted campaign IDs (100% immune to pagination!)
             r_wl = requests.get(

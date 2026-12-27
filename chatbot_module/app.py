@@ -1277,7 +1277,7 @@ async def _run_midnight_self_upgrade() -> Dict[str, Any]:
         if any(k in joined for k in ("ขออภัยค่ะ AI", "ขอโทษค่ะ AI", "บอทตอบผิด", "AI ตอบ")):
             if len(admin_fix_samples) < 8:
                 admin_fix_samples.append(f"[{c.get('customer_name')}] {joined[:360]}")
-        elif c.get("status") == "WON" and any(k in joined for k in ("2 ตัว", "2ตัว", "2,400", "2400", "2,100", "1,998", "1998")):
+        elif c.get("status") == "WON" and any(k in joined for k in ("2 ตัว", "2ตัว", "2,400", "2400", "2,100", "2,200", "2,300")):
             if len(win_samples) < 6:
                 win_samples.append(f"[{c.get('customer_name')}] {joined[:360]}")
 
@@ -1292,30 +1292,35 @@ async def _run_midnight_self_upgrade() -> Dict[str, Any]:
             f"แชทที่ปิดอัพเซล 2 ตัวสำเร็จ ({len(win_samples)}):\n" + ("\n".join(win_samples) or "(ไม่มี)")
         )
         payload = {"contents": [{"parts": [{"text": prompt}]}], "generationConfig": {"temperature": 0.0, "responseMimeType": "application/json", "maxOutputTokens": 450}}
-        model = os.getenv("GEMINI_MODEL", "gemini-2.5-flash").strip() or "gemini-2.5-flash"
-        for api_key in keys:
-            try:
-                r = await asyncio.to_thread(
-                    _req.post,
-                    f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
-                    params={"key": api_key},
-                    json=payload,
-                    timeout=15,
-                )
-                if r.status_code != 200:
-                    continue
-                raw = (((r.json().get("candidates") or [{}])[0].get("content") or {}).get("parts") or [{}])[0].get("text") or ""
-                parsed = _json.loads(raw)
-                for item in (parsed.get("rules") or [])[:3]:
-                    rt = str(item.get("rule_text") or "").strip()
-                    trig = str(item.get("trigger") or "auto_midnight").strip()[:60]
-                    pt = str(item.get("pattern_type") or "MISTAKE_FIX").strip()[:30]
-                    if rt and "เสื้อ" not in rt:
-                        upsert_learned_pattern(pt, trig, rt, 1)
-                        saved_rules.append(f"[{pt}] {rt[:120]}")
+        models_try = [m for m in dict.fromkeys(["gemini-3.8-flash", "gemini-3.7-flash", os.getenv("GEMINI_MODEL", "gemini-2.5-flash").strip() or "gemini-2.5-flash", "gemini-2.5-flash"]) if m]
+        done_llm = False
+        for model in models_try:
+            if done_llm:
                 break
-            except Exception:
-                continue
+            for api_key in keys:
+                try:
+                    r = await asyncio.to_thread(
+                        _req.post,
+                        f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
+                        params={"key": api_key},
+                        json=payload,
+                        timeout=15,
+                    )
+                    if r.status_code != 200:
+                        continue
+                    raw = (((r.json().get("candidates") or [{}])[0].get("content") or {}).get("parts") or [{}])[0].get("text") or ""
+                    parsed = _json.loads(raw)
+                    for item in (parsed.get("rules") or [])[:3]:
+                        rt = str(item.get("rule_text") or "").strip()
+                        trig = str(item.get("trigger") or "auto_midnight").strip()[:60]
+                        pt = str(item.get("pattern_type") or "MISTAKE_FIX").strip()[:30]
+                        if rt and "เสื้อ" not in rt:
+                            upsert_learned_pattern(pt, trig, rt, 1)
+                            saved_rules.append(f"[{pt}] {rt[:120]}")
+                    done_llm = True
+                    break
+                except Exception:
+                    continue
 
     tok = os.getenv("TELEGRAM_BOT_TOKEN", "")
     office_cid = (os.getenv("TELEGRAM_OFFICE_LOPBURI_CHAT_ID", "-5519732256") or "-5519732256").strip()
@@ -1347,7 +1352,7 @@ async def self_grill_loop() -> None:
             # Trigger 00:00 BKK Midnight Self-Postmortem & Self-Upgrade once per day automatically on Render!
             today_key = now_dt.strftime("%Y-%m-%d")
             if now_dt.hour == 0 and get_settings().get("last_midnight_upgrade_date") != today_key:
-                set_setting("last_midnight_upgrade_date", today_key)
+                update_setting("last_midnight_upgrade_date", today_key)
                 await _run_midnight_self_upgrade()
 
             convs = list_conversations(limit=100)

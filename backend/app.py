@@ -397,7 +397,7 @@ def _enrich_orders_with_myorder(conn, orders_list: list) -> dict:
             o["mo_state"] = "NOT_IN_MYORDER"
             o["mo_status"] = "ยังไม่เปิดบิลใน MyOrder"
             o["mo_tracking"] = ""
-            o["mo_flag"] = "ยังไม่เปิดบิล >1 วัน!" if age_days >= 1 else ""
+            o["mo_flag"] = "ยังไม่เปิดบิล >48 ชม.!" if age_days >= 2 else ""
             summary["not_in_myorder"] += 1
             continue
 

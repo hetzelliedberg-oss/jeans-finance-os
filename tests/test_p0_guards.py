@@ -106,4 +106,10 @@ _be_src = open(os.path.join(ROOT, "backend", "app.py"), encoding="utf-8").read()
 _mw_src = open(os.path.join(ROOT, "chatbot_module", "movement_watch.py"), encoding="utf-8").read()
 assert "_enrich_orders_with_myorder" in _be_src and "mo_summary" in _be_src, "T19 FINANCE-MYORDER LINK MISSING"
 assert "_send_gift_and_office" in _mw_src and "พัสดุค้างสาขาปลายทาง" in _mw_src, "T19 GIFT AUTO-ALERT MISSING"
-print("T13-T19 ALL GUARDS + FINANCE<->MYORDER AUTO-BRAIN + GIFT AUTO-ALERT OK")
+# 20. XHigh Audit Guards: no set_setting NameError in midnight upgrade, valid Meta effective_status filter, Online+Live in myorder_audit
+_am_src = open(os.path.join(ROOT, "chatbot_module", "ads_monitor.py"), encoding="utf-8").read()
+_ma_src = open(os.path.join(ROOT, "chatbot_module", "myorder_audit.py"), encoding="utf-8").read()
+assert "set_setting(" not in _app_src, "T20 MIDNIGHT NAMEERROR BUG: set_setting() does not exist!"
+assert "campaign.configured_status" not in _am_src and '"effective_status"' in _am_src, "T20 META FILTER 400 BUG!"
+assert "source_channel IN ('online', 'live'" in _ma_src, "T20 MYORDER AUDIT MISSING LIVE CHANNEL!"
+print("T13-T20 ALL GUARDS + MIDNIGHT SELF-UPGRADE + META 07:00 FILTER + LIVE AUDIT OK")

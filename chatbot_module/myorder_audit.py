@@ -286,7 +286,7 @@ def _load_telegram_orders(date_from: str, date_to: str) -> List[Dict[str, Any]]:
             """
             SELECT id, order_date, order_time, customer_name, phone, total_sales, payment_method, sender_name, raw_text
             FROM orders
-            WHERE source_channel = 'online' AND order_date >= ? AND order_date <= ?
+            WHERE source_channel IN ('online', 'live', 'live_fb', 'order_live') AND order_date >= ? AND order_date <= ?
             ORDER BY order_date DESC, order_time DESC, id DESC
             """,
             (date_from, date_to),
