@@ -180,6 +180,7 @@ for _dead_m in ("gemini-3.7-flash", "gemini-3.6-flash", "gemini-3.5-flash"):
 assert "gemini-3.8-flash" not in _app_src, "T24 DEAD 404 GEMINI MODEL IN APP.PY!"
 for _stale_p in ("โปรหน้าร้าน 10%-20%", "เซตเสื้อ 1,590", "แถมฟรีเสื้อ 1 ตัว", "คิดค่าบริการ 50 บาท"):
     assert _stale_p not in _b3_src, f"T24 STALE CONTRADICTORY PROMPT STILL PRESENT: {_stale_p}"
-assert "COD-Fallback Rescue" in _b3_src, "T24 COD-FALLBACK RESCUE MISSING"
+assert "Transfer-First Varied Follow-up" in _b3_src and "ห้ามชวนเปลี่ยนเป็นเก็บปลายทาง (COD) เด็ดขาด" in _b3_src, "T24 TRANSFER-FIRST FOLLOWUP MISSING"
+assert "COD-Fallback Rescue" not in _b3_src, "T24 OLD COD-FALLBACK MUST BE REMOVED"
 assert "find_latest_parcel_for_customer" in _app_src and "find_latest_parcel_for_customer" in _ma_src, "T24 AUTO-TRACKING ASSIST MISSING"
-print("T13-T24 ALL GUARDS + ZERO-404 FAST AI SOLO-CLOSER + COD RESCUE + AUTO-TRACKING OK")
+print("T13-T24 ALL GUARDS + ZERO-404 FAST AI SOLO-CLOSER + TRANSFER-FIRST FOLLOWUP + AUTO-TRACKING OK")
