@@ -3,6 +3,7 @@
 import html
 import os
 import time
+from datetime import datetime, timezone, timedelta
 import requests
 from typing import Dict, List, Tuple
 
@@ -12,17 +13,34 @@ from db import get_settings, update_setting
 _ALERT_COOLDOWN: Dict[Tuple[str, str], float] = {}
 
 _COOLDOWN_SECONDS: Dict[str, int] = {
-    "NEW_CUSTOMER_MSG": 900,         # 15 min per customer so ongoing chat doesn't spam Office group
-    "ADMIN_ASSIST_PHOTO": 900,       # 15 min
-    "COMMENT_ALERT": 1800,           # 30 min
-    "BOT_CANNOT_HANDLE": 3600,       # 60 min (max 1 per hour, never spam)
-    "IMAGE_RECEIVED": 600,           # 10 min
-    "UNBILLED_SALE_ALERT": 86400,    # 24 hours (fire once max, never spam every 30m)
-    "ADMIN_SLOW_SLA_1M": 3600,       # 60 min (never spam every 5m)
-    "ADMIN_SLOW_SLA": 3600,
-    "ADMIN_SLOW_SLA_CRITICAL": 86400,# 24 hours (fire critical once max)
-    "FRAUD_ALERT": 3600,             # 60 min per psid
+    "NEW_CUSTOMER_MSG": 3600,        # 60 min (max 1x/hr, no spam)
+    "ADMIN_ASSIST_PHOTO": 3600,      # 60 min
+    "COMMENT_ALERT": 3600,           # 60 min
+    "BOT_CANNOT_HANDLE": 21600,      # 6 hours (send once, no repeats)
+    "IMAGE_RECEIVED": 14400,         # 4 hours (send once, no repeats)
+    "HANDOFF_ORDER": 86400,          # 24 hours (1 draft-order noti per customer/day — ZERO duplicates!)
+    "DRAFT_ORDER": 86400,            # 24 hours
+    "UNBILLED_SALE_ALERT": 86400,    # 24 hours (fire once max)
+    "ADMIN_SLOW_SLA_1M": 7200,       # 2 hours
+    "ADMIN_SLOW_SLA": 7200,
+    "ADMIN_SLOW_SLA_CRITICAL": 86400,# 24 hours
+    "FRAUD_ALERT": 14400,            # 4 hours per psid
 }
+
+# Skip low-priority noise pings during sleep hours (00:00 - 07:29 BKK); real orders/fraud still deliver silently!
+_QUIET_HOURS_SKIP_TYPES = {
+    "NEW_CUSTOMER_MSG",
+    "ADMIN_ASSIST_PHOTO",
+    "COMMENT_ALERT",
+    "ADMIN_SLOW_SLA_1M",
+    "ADMIN_SLOW_SLA",
+}
+
+
+def _is_quiet_hours_bkk() -> bool:
+    h = datetime.now(timezone(timedelta(hours=7))).hour
+    m = datetime.now(timezone(timedelta(hours=7))).minute
+    return (0 <= h < 7) or (h == 7 and m < 30)
 
 # Only send private DMs to Mew / Am / Gift for alerts needing immediate human action
 _DM_ALERT_TYPES = {
@@ -111,7 +129,13 @@ def _send_tg(bot_token: str, chat_id: str, text: str) -> bool:
     try:
         r = requests.post(
             f"https://api.telegram.org/bot{bot_token}/sendMessage",
-            json={"chat_id": chat_id.strip(), "text": text, "parse_mode": "HTML", "disable_web_page_preview": True},
+            json={
+                "chat_id": chat_id.strip(),
+                "text": text,
+                "parse_mode": "HTML",
+                "disable_web_page_preview": True,
+                "disable_notification": _is_quiet_hours_bkk(),
+            },
             timeout=10,
         )
         return r.status_code == 200
@@ -133,6 +157,7 @@ def _send_tg_photo(bot_token: str, chat_id: str, photo_url: str, caption: str) -
                     "photo": photo_url,
                     "caption": caption[:1024],
                     "parse_mode": "HTML",
+                    "disable_notification": _is_quiet_hours_bkk(),
                 },
                 timeout=12,
             )
@@ -207,6 +232,8 @@ def notify_admins_boss_mode(
 ) -> int:
     """Send deduplicated, context-rich Boss-tone Telegram alerts to Office ลพบุรี (and private DMs for urgent alerts)."""
     if alert_type == "NEW_CUSTOMER_MSG" and _is_junk_customer_msg(last_message):
+        return 0
+    if _is_quiet_hours_bkk() and alert_type in _QUIET_HOURS_SKIP_TYPES:
         return 0
     if _should_skip_cooldown(psid, alert_type):
         return 0
@@ -304,6 +331,8 @@ def send_telegram_handoff(
 ) -> bool:
     if event_type == "HANDOFF_ESCALATE":
         return notify_admins_boss_mode(branch, customer_name, psid, "BOT_CANNOT_HANDLE", last_message, reason) > 0
+    if _should_skip_cooldown(psid, event_type or "HANDOFF_ORDER"):
+        return False
 
     bot_token = os.getenv("TELEGRAM_BOT_TOKEN", "")
     if not bot_token:
