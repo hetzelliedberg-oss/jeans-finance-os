@@ -179,22 +179,27 @@ def check_and_reset_spend_cap_0800() -> Dict[str, Any]:
                 wl_ids = list(DAILY_0700_WHITELIST_IDS)
             wl_set = {str(x) for x in wl_ids}
 
-            r_c = requests.get(
+            # Ensure ANY non-whitelisted ACTIVE campaign across the ENTIRE account is PAUSED (filtered directly by Meta)
+            r_act = requests.get(
                 f"https://graph.facebook.com/v21.0/{ad_acct}/campaigns",
-                params={"fields": "id,name,status", "limit": 300, "access_token": tok},
+                params={"fields": "id,name,status", "filtering": json.dumps([{"field": "campaign.configured_status", "operator": "IN", "value": ["ACTIVE"]}]), "limit": 200, "access_token": tok},
                 timeout=25,
             ).json()
-            all_camps = r_c.get("data") or []
-            camp_by_id = {str(c["id"]): c for c in all_camps}
-
-            # Ensure ANY non-whitelisted ACTIVE campaign is PAUSED
-            for c in all_camps:
+            for c in (r_act.get("data") or []):
                 cid = str(c["id"])
-                if cid not in wl_set and c.get("status") == "ACTIVE":
+                if cid not in wl_set:
                     try:
                         requests.post(f"https://graph.facebook.com/v21.0/{cid}", data={"status": "PAUSED", "access_token": tok}, timeout=15)
                     except Exception:
                         pass
+
+            # Fetch exact status of ONLY our whitelisted campaign IDs (100% immune to pagination!)
+            r_wl = requests.get(
+                "https://graph.facebook.com/v21.0/",
+                params={"ids": ",".join(wl_ids), "fields": "id,name,status", "access_token": tok},
+                timeout=25,
+            ).json()
+            camp_by_id = {str(k): v for k, v in (r_wl or {}).items() if isinstance(v, dict) and v.get("id")}
 
             # If a whitelisted campaign is already ACTIVE, pause briefly to force Meta delivery kick-start; if PAUSED, directly activate
             to_reopen = [cid for cid in wl_ids if cid in camp_by_id]
