@@ -122,6 +122,37 @@ def run_movement_watch() -> Dict[str, Any]:
     for x in b.get("exact_dups_tg", []):
         add("🔁 ลงบิลซ้ำเป๊ะใน TG", f"dup:{x.get('phone')}:{x.get('order_date')}:{x.get('amount')}", f"{x.get('order_date')} {x.get('customer_name','')[:22]} ฿{x.get('amount',0):,}")
 
+    # 10-Pillar Omni-Fraud & Ops Red-Flag Brain (100% local SQLite, ZERO extra bandwidth!)
+    try:
+        from omni_red_flag_brain import scan_omni_red_flags
+        fin_path = _get_fin_hub_path()
+        if fin_path:
+            omni = scan_omni_red_flags(fin_path, d_from_14d, today)
+            ob = omni.get("buckets") or {}
+            for x in ob.get("weird_cod_low", []):
+                trk = x.get("tracking_no") or x.get("order_no") or ""
+                is_tiny = int(x.get("amount") or 0) <= 50
+                add("🚨 คีย์ COD ยอดแปลก 1–499฿ (เสี่ยงเงินหาย!)", f"wcod:{trk}:{x.get('amount')}",
+                    f"{x.get('order_date','')} {str(x.get('customer_name') or '')[:22]} {x.get('phone','')} | {trk} | {x.get('reason','')}", notify_gift=is_tiny)
+            for x in ob.get("weird_wb_suspicious", []):
+                trk = x.get("tracking_no") or x.get("order_no") or ""
+                add("🕵️ ส่งโอน 0–50฿ นอกสาขา/ไม่มีประวัติซื้อ", f"wwb:{trk}:{x.get('amount')}",
+                    f"{x.get('order_date','')} {str(x.get('customer_name') or '')[:22]} {x.get('phone','')} | {trk} | {x.get('reason','')}")
+            for x in ob.get("double_ship_same_day", []):
+                trks = ",".join(x.get("trackings") or [])
+                add("👯 ส่งของซ้ำ 2 กล่องวันเดียว (รีบเบรกก่อนตีกลับ!)", f"dship:{x.get('order_date')}:{x.get('phone')}:{x.get('box_count')}",
+                    f"{x.get('order_date','')} {str(x.get('customer_name') or '')[:22]} โทร {x.get('phone','')} | {trks} | {x.get('reason','')}", notify_gift=bool(x.get("both_shipped")))
+            for x in ob.get("bad_phone_or_blank", []):
+                trk = x.get("tracking_no") or x.get("order_no") or ""
+                add("📞 พัสดุไม่มีชื่อ/เบอร์ผิดรูปใน MyOrder", f"bph:{trk}",
+                    f"{x.get('order_date','')} {str(x.get('customer_name') or '-')[:22]} | {trk} ฿{int(x.get('amount') or 0):,} | {x.get('reason','')}", notify_gift=True)
+            for x in ob.get("offbook_myorder_no_tg", []):
+                trk = x.get("tracking_no") or x.get("order_no") or ""
+                add("🕳️ ส่งของออกไปแล้ว ≥฿500 แต่ไม่พบบิลใน TG", f"offb:{trk}",
+                    f"{x.get('order_date','')} {str(x.get('customer_name') or '')[:22]} {x.get('phone','')} | {trk} ฿{int(x.get('amount') or 0):,}")
+    except Exception:
+        pass
+
     # stale-sync watchdog (extension needs Chrome open on MyOrder)
     stale_msg = ""
     try:

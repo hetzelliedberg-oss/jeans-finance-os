@@ -424,14 +424,32 @@ def _enrich_orders_with_myorder(conn, orders_list: list) -> dict:
         o["mo_status"] = ps or "เปิดบิลแล้ว"
         flags = []
 
-        # Detect COD <-> Transfer swap risk
+        # Detect COD <-> Transfer swap risk + Weird COD/Amount Mismatch + Same-Day Double Ship
         tg_pay = str(o.get("payment_method") or "")
+        mo_amt = float(best.get("amount") or 0)
         if tg_pay == "ปลายทาง" and trk.startswith("WB"):
             flags.append("สลับ COD→โอน (เสี่ยงส่งฟรี!)")
             summary["swap_flag"] += 1
         elif tg_pay == "โอน" and trk.startswith("WA"):
             flags.append("โอนแล้วแต่ส่งผิดเป็น COD!")
             summary["swap_flag"] += 1
+
+        # Weird low COD (1..499฿) or Underpaid/Mismatch (>=50฿) not explained by same-day split
+        same_day_cands = [
+            c for c in cands
+            if str(c.get("order_date") or "")[:10] == str(best.get("order_date") or "")[:10]
+            and c.get("tracking_no")
+            and "ยกเลิก" not in str(c.get("parcel_status") or "")
+        ]
+        same_day_sum = sum(float(c.get("amount") or 0) for c in same_day_cands)
+        if trk.startswith("WA") and 0 < mo_amt <= 50:
+            flags.append(f"🚨 คีย์ COD ฿{int(mo_amt)} ผิดปกติ! (TG ฿{int(tg_amt):,})")
+        elif tg_amt >= 500 and mo_amt > 0 and (tg_amt - mo_amt) >= 50 and abs(same_day_sum - tg_amt) > 50:
+            flags.append(f"ยอด MO ฿{int(mo_amt):,} ต่ำกว่า TG ฿{int(tg_amt):,}!")
+        # Same-day double shipment (2+ active boxes >=500฿ with same phone on same day exceeding TG!)
+        uniq_hi_trks = {str(c.get("tracking_no") or "").upper() for c in same_day_cands if float(c.get("amount") or 0) >= 500}
+        if len(uniq_hi_trks) >= 2 and same_day_sum > tg_amt + 100:
+            flags.append(f"👯 ส่งซ้ำ {len(uniq_hi_trks)} กล่องวันเดียว (รวม ฿{int(same_day_sum):,})!")
 
         if "ตีกลับ" in ps or "ยกเลิก" in ps:
             o["mo_state"] = "RETURNED"
@@ -542,14 +560,64 @@ def get_orders_list(
         orders_list.append(o_dict)
 
     mo_summary = _enrich_orders_with_myorder(conn, orders_list)
+    omni_flags = {"counts": {}, "highlights": []}
+    try:
+        import sys as _sys
+        _cm_dir = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "chatbot_module")
+        if _cm_dir not in _sys.path:
+            _sys.path.insert(0, _cm_dir)
+        from omni_red_flag_brain import scan_omni_red_flags
+        _d_from = start_date or (datetime.now() - timedelta(days=14)).strftime("%Y-%m-%d")
+        _d_to = end_date or datetime.now().strftime("%Y-%m-%d")
+        _ores = scan_omni_red_flags("", _d_from, _d_to, conn=conn)
+        _ob = _ores.get("buckets") or {}
+        _hl = []
+        for _tag, _k in [
+            ("🚨 COD 1–499฿", "weird_cod_low"),
+            ("👯 ส่งซ้ำวันเดียว", "double_ship_same_day"),
+            ("🕵️ โอน 0–50฿ นอกสาขา", "weird_wb_suspicious"),
+            ("📞 ไม่มีชื่อ/เบอร์ผิด", "bad_phone_or_blank"),
+            ("🕳️ ส่ง MO ไม่ลง TG", "offbook_myorder_no_tg"),
+        ]:
+            for _x in (_ob.get(_k) or [])[:8]:
+                _trk = _x.get("tracking_no") or ", ".join(_x.get("trackings") or [])
+                _hl.append({
+                    "tag": _tag,
+                    "date": _x.get("order_date") or "",
+                    "customer": _x.get("customer_name") or "-",
+                    "phone": _x.get("phone") or "",
+                    "tracking": _trk,
+                    "reason": _x.get("reason") or "",
+                })
+        omni_flags = {"counts": _ores.get("counts") or {}, "highlights": _hl[:30]}
+    except Exception:
+        pass
     conn.close()
     return {
         "total": total_count,
         "limit": limit,
         "offset": offset,
         "mo_summary": mo_summary,
+        "omni_flags": omni_flags,
         "orders": orders_list
     }
+
+
+@app.get("/api/omni-red-flags")
+def get_omni_red_flags_api(days: int = 30, start_date: Optional[str] = None, end_date: Optional[str] = None):
+    """Zero-egress 10-pillar Omni-Fraud & Ops Red-Flag report directly from local SQLite."""
+    import sys as _sys
+    _cm_dir = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "chatbot_module")
+    if _cm_dir not in _sys.path:
+        _sys.path.insert(0, _cm_dir)
+    from omni_red_flag_brain import scan_omni_red_flags
+    d_to = end_date or datetime.now().strftime("%Y-%m-%d")
+    d_from = start_date or (datetime.now() - timedelta(days=max(1, days))).strftime("%Y-%m-%d")
+    conn = get_db_connection()
+    try:
+        return scan_omni_red_flags("", d_from, d_to, conn=conn)
+    finally:
+        conn.close()
 
 
 class OrderUpdateRequest(BaseModel):

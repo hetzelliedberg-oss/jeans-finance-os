@@ -2916,6 +2916,27 @@ async def api_export_myorder_claim_xlsx(year: int = 2026):
             for x in (b.get(key) or []):
                 ws3.append([cat, x.get("order_date") or x.get("date") or "", x.get("customer_name") or "", x.get("phone") or "", x.get("amount") or x.get("tg_amount") or 0, x.get("tracking_no") or "", x.get("parcel_status") or x.get("swap_type") or ""])
 
+        # Sheet 4: Omni-Red-Flag Brain (Weird 1-5฿ COD/WB + Double Ship + Bad Phone + Off-Book MO)
+        from omni_red_flag_brain import scan_omni_red_flags
+        omni = scan_omni_red_flags(_get_fin_hub_path(), d_from, d_to)
+        ob = omni.get("buckets") or {}
+        ws4 = wb.create_sheet("4_Omni_WeirdAmt_Dup_BadPh")
+        ws4.append(["Category", "OrderDate", "Customer", "Phone", "Amount_or_Sum", "TrackingNo", "Reason"])
+        for cat, key in [
+            ("WEIRD_COD_1_499B", "weird_cod_low"),
+            ("DOUBLE_SHIP_SAME_DAY", "double_ship_same_day"),
+            ("WEIRD_WB_0_50B_NONBRANCH", "weird_wb_suspicious"),
+            ("BAD_PHONE_OR_BLANK", "bad_phone_or_blank"),
+            ("OFFBOOK_MO_NO_TG_RECENT", "offbook_myorder_no_tg"),
+        ]:
+            rows_cat = ob.get(key) or []
+            if key == "offbook_myorder_no_tg":
+                rows_cat = [r for r in rows_cat if str(r.get("order_date") or "") >= f"{year}-11-01"]
+            for x in rows_cat:
+                trk = x.get("tracking_no") or ", ".join(x.get("trackings") or [])
+                amt_v = x.get("amount") if x.get("amount") is not None else (x.get("mo_sum") or 0)
+                ws4.append([cat, x.get("order_date") or "", x.get("customer_name") or "-", x.get("phone") or "", amt_v, trk, x.get("reason") or ""])
+
         buf = io.BytesIO()
         wb.save(buf)
         return buf.getvalue()

@@ -112,4 +112,43 @@ _ma_src = open(os.path.join(ROOT, "chatbot_module", "myorder_audit.py"), encodin
 assert "set_setting(" not in _app_src, "T20 MIDNIGHT NAMEERROR BUG: set_setting() does not exist!"
 assert "campaign.configured_status" not in _am_src and '"effective_status"' in _am_src, "T20 META FILTER 400 BUG!"
 assert "source_channel IN ('online', 'live'" in _ma_src, "T20 MYORDER AUDIT MISSING LIVE CHANNEL!"
-print("T13-T20 ALL GUARDS + MIDNIGHT SELF-UPGRADE + META 07:00 FILTER + LIVE AUDIT OK")
+# 21. Omni-Fraud & Ops Red-Flag Brain: weird 1-5฿ COD/WB, branch filter, legit split exemption, double-ship, bad phone, off-book MO
+import sqlite3 as _sq, tempfile as _tf
+from omni_red_flag_brain import scan_omni_red_flags
+with _tf.NamedTemporaryFile(suffix=".db", delete=False) as _dbf:
+    _tmp_db = _dbf.name
+try:
+    _c = _sq.connect(_tmp_db)
+    _c.executescript("""
+        CREATE TABLE myorder_sync (order_no TEXT PRIMARY KEY, order_date TEXT, customer_name TEXT, phone TEXT, tracking_no TEXT, parcel_status TEXT, amount INTEGER, payment_method TEXT, payment_status TEXT);
+        CREATE TABLE orders (id INTEGER PRIMARY KEY, order_date TEXT, source_channel TEXT, customer_name TEXT, phone TEXT, payment_method TEXT, total_sales REAL, raw_text TEXT, sender_name TEXT, status TEXT DEFAULT 'active');
+        INSERT INTO orders VALUES (1,'2026-12-26','online','โสภา','0878913956','ปลายทาง',1290,'ปลายทาง:1290 เบอร์:0878913956','miw','active');
+        INSERT INTO orders VALUES (2,'2026-12-26','online','สุริยาพร','0877112199','ปลายทาง',1390,'ปลายทาง:1390 เบอร์:0877112199','miw','active');
+        INSERT INTO orders VALUES (3,'2026-12-26','online','สุธาทิพย์','0960864075','ปลายทาง',999,'ปลายทาง:999 เบอร์:0960864075','som','active');
+        INSERT INTO orders VALUES (4,'2026-11-10','online','ลูกค้าเก่าเปลี่ยนไซส์','0811112222','โอน',1090,'โอน:1090 เบอร์:0811112222','miw','active');
+        INSERT INTO myorder_sync VALUES ('t1','2026-12-26','โสภา','0878913956','WA000000001TH','จ่ายเงิน COD',1,'ปลายทาง','ชำระเงินแล้ว');
+        INSERT INTO myorder_sync VALUES ('t2a','2026-12-26','สุริยาพร','0877112199','WA000000002TH','จ่ายเงิน COD',1090,'ปลายทาง','ชำระเงินแล้ว');
+        INSERT INTO myorder_sync VALUES ('t2b','2026-12-26','สุริยาพร','0877112199','WA000000003TH','จ่ายเงิน COD',300,'ปลายทาง','ชำระเงินแล้ว');
+        INSERT INTO myorder_sync VALUES ('t3a','2026-12-26','สุธาทิพย์','0960864075','WA000000004TH','พัสดุถึงสาขาปลายทาง',999,'ปลายทาง','รอชำระเงิน');
+        INSERT INTO myorder_sync VALUES ('t3b','2026-12-26','สุธาทิพย์','0960864075','WA000000005TH','พัสดุถึงสาขาปลายทาง',999,'ปลายทาง','รอชำระเงิน');
+        INSERT INTO myorder_sync VALUES ('t4','2026-12-26','ลูกค้าเก่าเปลี่ยนไซส์','0811112222','WB000000006TH','รับพัสดุ',1,'โอน','ชำระเงินแล้ว');
+        INSERT INTO myorder_sync VALUES ('t5','2026-12-26','แพนด้า','0932315716','WB000000007TH','รับพัสดุ',3,'โอน','ชำระเงินแล้ว');
+        INSERT INTO myorder_sync VALUES ('t6','2026-12-26','คนแปลกหน้า','0899998888','WB000000008TH','รับพัสดุ',1,'โอน','ชำระเงินแล้ว');
+        INSERT INTO myorder_sync VALUES ('t7','2026-12-26','คนแปลกหน้า2','0899997777','WB000000009TH','รับพัสดุ',5,'โอน','ชำระเงินแล้ว');
+        INSERT INTO myorder_sync VALUES ('t8','2026-12-26','-','','WB000000010TH','รับพัสดุ',1390,'โอน','ชำระเงินแล้ว');
+    """)
+    _c.commit()
+    _c.close()
+    _or = scan_omni_red_flags(_tmp_db, "2026-12-01", "2026-12-31")
+    _oc = _or["counts"]
+    assert _oc["weird_cod_low"] == 1, f"T21 WEIRD COD FAIL (legit 1090+300 split must pass, 1฿ COD must catch!): {_or['buckets']['weird_cod_low']}"
+    assert _oc["weird_wb_suspicious"] == 2, f"T21 WEIRD WB FAIL (branch 3฿ & prior-customer 1฿ must pass, unknown 1฿ & 5฿ must catch!): {_or['buckets']['weird_wb_suspicious']}"
+    assert _oc["double_ship_same_day"] == 1 and _or["buckets"]["double_ship_same_day"][0]["both_shipped"] is True, f"T21 DOUBLE-SHIP FAIL: {_or['buckets']['double_ship_same_day']}"
+    assert _oc["bad_phone_or_blank"] == 1 and _oc["offbook_myorder_no_tg"] == 1, f"T21 BAD-PH/OFFBOOK FAIL: {_oc}"
+finally:
+    try:
+        os.unlink(_tmp_db)
+    except Exception:
+        pass
+assert "scan_omni_red_flags" in _mw_src and "scan_omni_red_flags" in _be_src, "T21 OMNI BRAIN NOT WIRED IN WATCHDOG & BACKEND"
+print("T13-T21 ALL GUARDS + OMNI-RED-FLAG BRAIN (1-5B COD/WB, DOUBLE-SHIP, BAD-PH, OFF-BOOK) OK")
