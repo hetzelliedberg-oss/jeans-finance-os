@@ -144,6 +144,40 @@ def _get_persistent_conn() -> Tuple[sqlite3.Connection, bool]:
     return None, False
 
 
+def find_returned_customer_history(customer_name: str = "", phone: str = "") -> List[Dict[str, Any]]:
+    """Return all past 'พัสดุตีกลับ' rows from myorder_sync matching customer phone or normalized name."""
+    ph = _norm_phone(phone)
+    nm = _norm_name(customer_name)
+    if not ph and len(nm) < 5:
+        return []
+    conn, ok = _get_persistent_conn()
+    if not ok or conn is None:
+        return []
+    try:
+        rows = conn.execute(
+            "SELECT order_date, customer_name, phone, tracking_no, amount, parcel_status FROM myorder_sync WHERE parcel_status LIKE '%ตีกลับ%' ORDER BY order_date DESC LIMIT 1000"
+        ).fetchall()
+        hits: List[Dict[str, Any]] = []
+        seen_trk = set()
+        for r in rows:
+            r_ph = _norm_phone(r["phone"] or "")
+            r_nm = _norm_name(r["customer_name"] or "")
+            matched = (ph and len(ph) >= 9 and r_ph == ph) or (len(nm) >= 5 and r_nm and (nm == r_nm or (len(nm) >= 7 and (nm in r_nm or r_nm in nm))))
+            if matched:
+                k = r["tracking_no"] or f"{r['order_date']}_{r['amount']}"
+                if k not in seen_trk:
+                    seen_trk.add(k)
+                    hits.append(dict(r))
+        return hits
+    except Exception:
+        return []
+    finally:
+        try:
+            conn.close()
+        except Exception:
+            pass
+
+
 def _upsert_myorder_rows_to_conn(conn: sqlite3.Connection, orders_in: List[Dict[str, Any]], now_iso: str) -> int:
     _ensure_myorder_tables(conn)
     count = 0
