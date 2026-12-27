@@ -522,7 +522,7 @@ def telegram_recent_messages(chat_id: int, limit: int = 40):
 
 
 @app.get("/api/telegram/download-media")
-def telegram_download_media(chat_id: int, msg_id: int, out_path: str):
+def telegram_download_media(chat_id: int, msg_id: int, out_path: str, serve: int = 0):
     """Download media file from Telegram message safely inside data/media"""
     media_root = os.path.realpath(os.path.join(BASE_DIR, "data", "media"))
     os.makedirs(media_root, exist_ok=True)
@@ -531,6 +531,8 @@ def telegram_download_media(chat_id: int, msg_id: int, out_path: str):
     if not target_path.startswith(media_root + os.sep) and target_path != media_root:
         raise HTTPException(status_code=400, detail="Invalid out_path")
     p = telethon_manager.download_media_msg(chat_id, msg_id, target_path)
+    if serve and p and os.path.exists(p):
+        return FileResponse(p)
     return {"path": p, "found": bool(p)}
 
 
