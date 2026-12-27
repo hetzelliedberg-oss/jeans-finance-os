@@ -385,7 +385,7 @@ async function refreshDraftBadge(){
   } catch(e){}
 }
 refreshDraftBadge();
-setInterval(refreshDraftBadge, 20000);
+setInterval(() => { if (!document.hidden) refreshDraftBadge(); }, 45000);
 loadSummary();
 </script>
 </body>

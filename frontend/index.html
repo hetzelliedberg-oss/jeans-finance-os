@@ -1266,7 +1266,8 @@ xrp55 2 ตัว
           }
         } catch (e) {}
       }
-      setInterval(() => checkLiveUpdates(false), 2000);
+      // Bandwidth-saver: poll every 30s ONLY when tab is visible (cuts Render outbound bandwidth by >93%)
+      setInterval(() => { if (!document.hidden) checkLiveUpdates(false); }, 30000);
       document.addEventListener("visibilitychange", () => { if (!document.hidden) checkLiveUpdates(false); });
     });
 

@@ -292,7 +292,7 @@
       el.classList.add('active');
     }
     refresh();
-    setInterval(() => { if (!document.hidden) refresh(); }, 10000);
+    setInterval(() => { if (!document.hidden) refresh(); }, 30000);
     document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
   </script>
 </body>
