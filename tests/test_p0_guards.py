@@ -96,9 +96,9 @@ _g16 = grill_conversation(
     is_followup=True,
 )
 assert _g16["decision"] == "BLOCK", f"T16 ADMIN-OOS FOLLOWUP FAIL: {_g16}"
-# 17. Daily 07:00 Ads Whitelist Lock: exact 11 owner-approved campaigns wired in ads_monitor.py
+# 17. Daily 07:00 Ads Whitelist Lock: exact 9 owner-approved campaigns wired in ads_monitor.py
 from ads_monitor import DAILY_0700_WHITELIST_IDS
-assert len(DAILY_0700_WHITELIST_IDS) == 11 and len(set(DAILY_0700_WHITELIST_IDS)) == 11, f"T17 WHITELIST FAIL: {DAILY_0700_WHITELIST_IDS}"
+assert len(DAILY_0700_WHITELIST_IDS) == 9 and len(set(DAILY_0700_WHITELIST_IDS)) == 9, f"T17 WHITELIST FAIL: {DAILY_0700_WHITELIST_IDS}"
 # 18. Return-Customer Red Flag Alert wired into INSTANT_REPLY handler
 assert "find_returned_customer_history" in _app_src and "RED FLAG ลูกค้าเคยตีกลับ" in _app_src, "T18 RETURN RED FLAG NOT WIRED"
 print("T13-T18 reply guard + SKU/Admin-OOS + 07:00 11-campaign whitelist + Return-Customer Red Flag OK")
