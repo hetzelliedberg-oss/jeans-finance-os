@@ -199,11 +199,18 @@ async def process_customer_turn(psid: str, trigger_type: str = "INSTANT_REPLY") 
 
             if vision and v_type == "PRODUCT":
                 item_desc = (vision.get("item_desc") or vision.get("extracted_text") or "กางเกงยีนส์ปักฉลุ").strip()
+                vis_sku = (vision.get("sku") or "").strip().upper()
+                vis_conf = int(vision.get("sku_confidence") or 0)
                 vis_price = int(vision.get("visible_price") or vision.get("amount") or 0)
-                valid_prices = (990, 999, 1090, 1100, 1190, 1290, 1390, 1590, 1950, 1999, 2100, 2200, 2300, 2400)
-                # ZERO-HALLUCINATION LOCK: NEVER guess or inject SKU codes from customer photos!
-                sku_note = f"{item_desc} (ห้ามเดาหรือเอ่ยรหัส SKU ใดๆ เด็ดขาด ให้เรียกแค่ 'รุ่นนี้' หรือ 'ตัวนี้')"
-                price_note = f"ราคาที่เห็นในรูป {vis_price:,} บาท" if vis_price in valid_prices else "ในรูปไม่ได้เขียนราคาไว้ (ห้ามเดาราคาเอง ให้ชมรุ่นที่เห็นและถามเอว/สะโพกเพื่อเช็กไซส์พร้อมส่งทันที)"
+                cat_price = int(vision.get("catalog_price") or 0)
+                valid_prices = (990, 1090, 1100, 1190, 1290, 1390, 1590, 1950, 1999, 2100, 2200, 2300, 2400)
+                if vis_sku and vis_conf >= 85:
+                    eff_p = vis_price if vis_price in valid_prices else (cat_price if cat_price in valid_prices else 0)
+                    sku_note = f"ตรงกับรหัสร้าน {vis_sku} ({item_desc})"
+                    price_note = f"ราคา {eff_p:,} บาท" if eff_p else "ไม่เห็นราคาชัด ห้ามเดาราคาเอง"
+                else:
+                    sku_note = f"{item_desc} (ยังไม่คอนเฟิร์มรหัส SKU ห้ามเดารหัสเอง)"
+                    price_note = f"ราคาที่เห็นในรูป {vis_price:,} บาท" if vis_price in valid_prices else "ในรูปไม่ได้เขียนราคาไว้ (ห้ามเดาราคาเอง ให้ชมรุ่นที่เห็นและถามเอว/สะโพกเพื่อเช็กไซส์พร้อมส่งทันที)"
                 messages = list(messages) + [{
                     "sender_role": "customer",
                     "text": f"ลูกค้าส่งรูปสินค้าเข้ามาดู: {sku_note} | {price_note}",
@@ -418,32 +425,6 @@ async def process_customer_turn(psid: str, trigger_type: str = "INSTANT_REPLY") 
             ad_post_text = f"{vip_note}\n{ad_post_text}".strip()
 
         if trigger_type == "INSTANT_REPLY":
-            # RED FLAG ALERT: Instantly notify Telegram group if a customer with past 'พัสดุตีกลับ' messages the page!
-            try:
-                _ret_seen = globals().setdefault("_RETURNED_REDFLAG_SEEN", set())
-                _ret_key = (psid, datetime.now(timezone(timedelta(hours=7))).strftime("%Y-%m-%d"))
-                if _ret_key not in _ret_seen:
-                    _ph_cand = (prev_ord.get("phone") if prev_ord else "") or ""
-                    if not _ph_cand:
-                        _m_ph = re.search(r"0[689]\d{8}", " ".join((m.get("text") or "") for m in messages[-8:]))
-                        _ph_cand = _m_ph.group(0) if _m_ph else ""
-                    from myorder_audit import find_returned_customer_history
-                    _ret_hits = await asyncio.to_thread(find_returned_customer_history, conv.get("customer_name") or "", _ph_cand)
-                    if _ret_hits:
-                        _ret_seen.add(_ret_key)
-                        _ret_sum = ", ".join(f"{x.get('order_date','')} ฿{int(x.get('amount') or 0):,} ({x.get('tracking_no') or '-'})" for x in _ret_hits[:3])
-                        _last_txt = next(((m.get("text") or "")[:100] for m in reversed(messages) if m.get("sender_role") == "customer"), "")
-                        await asyncio.to_thread(
-                            notify_admins_boss_mode,
-                            branch,
-                            conv.get("customer_name", "ลูกค้า"),
-                            psid,
-                            "FRAUD_ALERT",
-                            _last_txt,
-                            f"🚨 RED FLAG ลูกค้าเคยตีกลับ {len(_ret_hits)} ครั้ง [{_ret_sum}] ทักแชทเข้ามา! (ระวังส่ง COD — แนะนำให้โอนก่อน)",
-                        )
-            except Exception as _re_err:
-                print(f"[ReturnRedFlag] warn: {_re_err}")
             # 1-second instant reply on new chats! 12s dedup prevents 3x-6x spam bursts (Sribuhom / Bom Simaporn fix)
             _lbt = parse_iso_dt(conv.get("last_bot_msg_at"))
             if _lbt and (datetime.now(timezone.utc) - _lbt).total_seconds() < 12:
@@ -1260,13 +1241,96 @@ async def learner_loop() -> None:
         await asyncio.sleep(6 * 3600)
 
 
+async def _run_midnight_self_upgrade() -> Dict[str, Any]:
+    """00:00 BKK Autonomous Cloud Self-Postmortem & Self-Upgrade (runs 100% on Render even when Local PC is OFF)."""
+    import json as _json
+    import requests as _req
+    from db import get_messages, upsert_learned_pattern
+
+    convs = list_conversations(limit=120)
+    admin_fix_samples, win_samples = [], []
+    for c in convs:
+        psid = c["psid"]
+        msgs = get_messages(psid, limit=18)
+        if not msgs:
+            continue
+        joined = " | ".join(f"{'ลูกค้า' if m.get('sender_role')=='customer' else 'เพจ'}:{(m.get('text') or '')[:100]}" for m in msgs[-10:])
+        if any(k in joined for k in ("ขออภัยค่ะ AI", "ขอโทษค่ะ AI", "บอทตอบผิด", "AI ตอบ")):
+            if len(admin_fix_samples) < 8:
+                admin_fix_samples.append(f"[{c.get('customer_name')}] {joined[:360]}")
+        elif c.get("status") == "WON" and any(k in joined for k in ("2 ตัว", "2ตัว", "2,400", "2400", "2,100", "1,998", "1998")):
+            if len(win_samples) < 6:
+                win_samples.append(f"[{c.get('customer_name')}] {joined[:360]}")
+
+    keys = [k.strip() for k in (os.getenv("GEMINI_API_KEY", ""), os.getenv("GEMINI_API_KEY_2", ""), os.getenv("GEMINI_API_KEY_3", "")) if k and k.strip()]
+    saved_rules: List[str] = []
+    if keys and (admin_fix_samples or win_samples):
+        prompt = (
+            "คุณคือ AI Self-Upgrade Architect ของร้าน Jeans Around วิเคราะห์แชทจริงประจำวันนี้แล้วสรุปกฎปรับปรุงสมอง AI เป็น JSON เท่านั้น:\n"
+            '{"rules": [{"pattern_type": "MISTAKE_FIX" หรือ "UPSELL_WIN", "trigger": "บริบทสั้นๆ", "rule_text": "กฎที่ AI ต้องทำตาม (สั้นคม)"}]}\n'
+            "กฎเหล็ก Fact Data: ห้ามแต่งรหัส SKU ใหม่ ห้ามแต่งราคา/โปรใหม่ และห้ามแนะนำขายเสื้อ (เสื้อหมดสต็อก) เด็ดขาด! สรุปเฉพาะบทเรียนจริงสูงสุด 3 ข้อ:\n\n"
+            f"แชทที่แอดมินต้องเข้าแก้ให้ AI ({len(admin_fix_samples)}):\n" + ("\n".join(admin_fix_samples) or "(ไม่มี)") + "\n\n"
+            f"แชทที่ปิดอัพเซล 2 ตัวสำเร็จ ({len(win_samples)}):\n" + ("\n".join(win_samples) or "(ไม่มี)")
+        )
+        payload = {"contents": [{"parts": [{"text": prompt}]}], "generationConfig": {"temperature": 0.0, "responseMimeType": "application/json", "maxOutputTokens": 450}}
+        model = os.getenv("GEMINI_MODEL", "gemini-2.5-flash").strip() or "gemini-2.5-flash"
+        for api_key in keys:
+            try:
+                r = await asyncio.to_thread(
+                    _req.post,
+                    f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
+                    params={"key": api_key},
+                    json=payload,
+                    timeout=15,
+                )
+                if r.status_code != 200:
+                    continue
+                raw = (((r.json().get("candidates") or [{}])[0].get("content") or {}).get("parts") or [{}])[0].get("text") or ""
+                parsed = _json.loads(raw)
+                for item in (parsed.get("rules") or [])[:3]:
+                    rt = str(item.get("rule_text") or "").strip()
+                    trig = str(item.get("trigger") or "auto_midnight").strip()[:60]
+                    pt = str(item.get("pattern_type") or "MISTAKE_FIX").strip()[:30]
+                    if rt and "เสื้อ" not in rt:
+                        upsert_learned_pattern(pt, trig, rt, 1)
+                        saved_rules.append(f"[{pt}] {rt[:120]}")
+                break
+            except Exception:
+                continue
+
+    tok = os.getenv("TELEGRAM_BOT_TOKEN", "")
+    office_cid = (os.getenv("TELEGRAM_OFFICE_LOPBURI_CHAT_ID", "-5519732256") or "-5519732256").strip()
+    if tok and office_cid:
+        summary_txt = (
+            f"🧠 <b>[00:00 AI Self-Upgrade Report]</b>\n"
+            f"• ตรวจแชทจริง: {len(convs)} แชท | พบแอดมินแก้ AI: {len(admin_fix_samples)} | ปิดคู่ 2 ตัว: {len(win_samples)}\n"
+            + ("• <b>อัปเกรดกฎเข้าสมอง AI แล้ว:</b>\n" + "\n".join(f"  - {x}" for x in saved_rules) if saved_rules else "• วันนี้ไม่พบแผลใหม่ที่ต้องเพิ่มกฎ (ระบบปกติ)")
+        )
+        try:
+            await asyncio.to_thread(
+                _req.post,
+                f"https://api.telegram.org/bot{tok}/sendMessage",
+                json={"chat_id": office_cid, "text": summary_txt, "parse_mode": "HTML"},
+                timeout=10,
+            )
+        except Exception:
+            pass
+    return {"ok": True, "admin_fixes": len(admin_fix_samples), "upsell_wins": len(win_samples), "saved_rules": saved_rules}
+
+
 async def self_grill_loop() -> None:
-    """Self-audit loop: evaluates outcomes, unanswered timeouts, repetition, and length/return risks."""
+    """Self-audit + 00:00 BKK Midnight Autonomous Self-Upgrade loop (runs 24/7 on Render cloud)."""
     from db import get_messages
     await asyncio.sleep(20)
     while True:
         try:
             now_dt = datetime.now(BKK_TZ)
+            # Trigger 00:00 BKK Midnight Self-Postmortem & Self-Upgrade once per day automatically on Render!
+            today_key = now_dt.strftime("%Y-%m-%d")
+            if now_dt.hour == 0 and get_settings().get("last_midnight_upgrade_date") != today_key:
+                set_setting("last_midnight_upgrade_date", today_key)
+                await _run_midnight_self_upgrade()
+
             convs = list_conversations(limit=100)
             for c in convs:
                 psid = c["psid"]
@@ -2589,39 +2653,6 @@ async def api_myorder_wallet_audit_post(payload: MyOrderWalletPayload):
 async def api_myorder_wallet_audit_get(days: int = 30):
     from myorder_audit import build_wallet_audit_report
     return await asyncio.to_thread(build_wallet_audit_report, days)
-
-
-class MyOrderLookupPayload(BaseModel):
-    queries: List[Dict[str, Any]] = []
-
-
-@app.post("/api/myorder-sync/lookup")
-async def api_myorder_sync_lookup(payload: MyOrderLookupPayload):
-    def _run():
-        from myorder_audit import _load_myorder_rows, _norm_phone, _norm_name
-        rows, _ = _load_myorder_rows("2024-01-01", "2027-01-01")
-        out = []
-        for q in payload.queries:
-            ph = _norm_phone(q.get("phone") or "")
-            l7 = ph[-7:] if len(ph) >= 7 else ""
-            nn = _norm_name(q.get("name") or "")
-            hits = []
-            for r in rows:
-                rph = _norm_phone(r.get("phone") or "")
-                rnn = _norm_name(r.get("customer_name") or "")
-                if (ph and rph == ph) or (l7 and rph.endswith(l7)) or (nn and len(nn) >= 4 and rnn and (nn in rnn or rnn in nn)):
-                    hits.append({
-                        "order_date": r.get("order_date"),
-                        "customer_name": r.get("customer_name"),
-                        "phone": r.get("phone"),
-                        "amount": r.get("amount"),
-                        "tracking_no": r.get("tracking_no"),
-                        "parcel_status": r.get("parcel_status"),
-                        "payment_method": r.get("payment_method"),
-                    })
-            out.append({"query": q, "hits": hits[:10]})
-        return {"ok": True, "total_mo_rows": len(rows), "results": out}
-    return await asyncio.to_thread(_run)
 
 
 @app.get("/api/myorder-vip-retention")
