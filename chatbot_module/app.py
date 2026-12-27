@@ -2060,7 +2060,7 @@ async def api_register_telegram_webhook():
     tok = os.getenv("TELEGRAM_BOT_TOKEN", "")
     if not tok:
         return {"ok": False, "error": "Missing TELEGRAM_BOT_TOKEN"}
-    base_url = (os.getenv("PUBLIC_BASE_URL", "https://jeans-finance-os.onrender.com") or "https://jeans-finance-os.onrender.com").rstrip("/")
+    base_url = (os.getenv("PUBLIC_BASE_URL", "https://jeans-finance-os-v3.onrender.com") or "https://jeans-finance-os-v3.onrender.com").rstrip("/")
     wh_url = f"{base_url}/chatbot/tg-webhook"
     r = await asyncio.to_thread(
         _req.post,

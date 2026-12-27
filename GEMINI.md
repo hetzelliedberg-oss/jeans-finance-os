@@ -3,7 +3,7 @@
 ## 🌐 Central Cloud Hub & Multi-Device Sync Contract (PC & MacBook)
 
 This workspace operates across multiple machines (Windows PC and MacBook) connected through a single Central Cloud Hub:
-* **Central Cloud Hub URL:** `https://jeans-finance-os.onrender.com/api`
+* **Central Cloud Hub URL:** `https://jeans-finance-os-v3.onrender.com/api`
 * **Local Database:** `data/finance_hub.db`
 * **Sync Utility:** `hub_sync.py`
 

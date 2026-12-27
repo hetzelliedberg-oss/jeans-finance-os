@@ -60,7 +60,7 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# Active production master: jeans-finance-os.onrender.com restored after gma9 suspended (Dec 15, 2026)
+# Active production master: jeans-finance-os-v3.onrender.com restored after gma9 suspended (Dec 15, 2026)
 _IS_LEGACY_RENDER = False
 if _IS_LEGACY_RENDER:
     print("[LEGACY RENDER GUARD] Legacy service detected — all workers DISABLED to prevent collision with gma9.", flush=True)

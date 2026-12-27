@@ -1,0 +1,15 @@
+name: Render V3 Keep-Alive Ping
+
+on:
+  schedule:
+    - cron: '*/10 * * * *'
+  workflow_dispatch:
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ping /api/health (50 bytes, keeps Render V3 awake 24/7)
+        run: |
+          curl -fsS --max-time 25 https://jeans-finance-os-v3.onrender.com/api/health
+          echo ""

@@ -10,7 +10,7 @@ cur = conn.cursor()
 cur.execute("SELECT * FROM orders WHERE order_date LIKE '2026-10%' ORDER BY id")
 local_orders = {r['id']: dict(r) for r in cur.fetchall()}
 
-url_base = 'https://jeans-finance-os.onrender.com/api'
+url_base = 'https://jeans-finance-os-v3.onrender.com/api'
 
 # 1. Cancel duplicate order 9015 on Render
 try:

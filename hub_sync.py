@@ -6,7 +6,7 @@ import os
 
 sys.stdout.reconfigure(encoding='utf-8')
 
-API_BASE = os.environ.get("JEANS_HUB_API", "https://jeans-finance-os.onrender.com/api")
+API_BASE = os.environ.get("JEANS_HUB_API", "https://jeans-finance-os-v3.onrender.com/api")
 DB_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "finance_hub.db")
 
 from backend.database import get_db_connection

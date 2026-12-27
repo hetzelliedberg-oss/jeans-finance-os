@@ -7,7 +7,7 @@
   "host_permissions": [
     "https://*.myorder.ai/*",
     "https://myorder.ai/*",
-    "https://jeans-finance-os.onrender.com/*"
+    "https://jeans-finance-os-v3.onrender.com/*"
   ],
   "background": {
     "service_worker": "background.js"

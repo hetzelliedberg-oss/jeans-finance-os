@@ -552,7 +552,7 @@ def send_order_draft_to_office(order: Dict[str, Any]) -> Optional[str]:
         return None
 
     oid = order.get("id")
-    base_url = (os.getenv("PUBLIC_BASE_URL", "https://jeans-finance-os.onrender.com") or "https://jeans-finance-os.onrender.com").rstrip("/")
+    base_url = (os.getenv("PUBLIC_BASE_URL", "https://jeans-finance-os-v3.onrender.com") or "https://jeans-finance-os-v3.onrender.com").rstrip("/")
     edit_url = f"{base_url}/chatbot/draft/{oid}"
     block_text = format_shop_order_block(order, bill_no=None, admin_name=order.get("admin_name") or "miw")
 

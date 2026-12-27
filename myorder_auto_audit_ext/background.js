@@ -1,4 +1,4 @@
-const GMA9_BASE = "https://jeans-finance-os.onrender.com/chatbot";
+const GMA9_BASE = "https://jeans-finance-os-v3.onrender.com/chatbot";
 
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (msg && msg.type === "SYNC_MYORDER_ORDERS") {

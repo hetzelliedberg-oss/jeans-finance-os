@@ -10,7 +10,7 @@ cur = conn.cursor()
 cur.execute("SELECT * FROM orders WHERE order_date LIKE '2026-10%' ORDER BY id")
 local_orders = {r['id']: dict(r) for r in cur.fetchall()}
 
-r = requests.get('https://jeans-finance-os.onrender.com/api/orders', params={'limit': 1000}, timeout=15)
+r = requests.get('https://jeans-finance-os-v3.onrender.com/api/orders', params={'limit': 1000}, timeout=15)
 render_orders = {o['id']: o for o in r.json().get('orders', []) if o.get('order_date', '').startswith('2026-10')}
 
 print(f"Local Oct orders: {len(local_orders)}, Render Oct orders: {len(render_orders)}")
