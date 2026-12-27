@@ -1874,7 +1874,15 @@ def _maybe_auto_draft_order(psid: str, customer_name: str, branch: str = "ONLINE
         if any(mk in (m.get("text") or "") for mk in bill_markers):
             last_bill_idx = i
     active = msgs[last_bill_idx + 1 :] if last_bill_idx >= 0 else msgs
-    cust_texts = [(m.get("text") or "").strip() for m in active if m.get("sender_role") == "customer" and (m.get("text") or "").strip()]
+    # Only consider customer messages from the last 12 hours (NEVER re-trigger on old addresses/phones from weeks ago!)
+    _cutoff_12h = datetime.now(timezone.utc) - timedelta(hours=12)
+    cust_texts = [
+        (m.get("text") or "").strip()
+        for m in active
+        if m.get("sender_role") == "customer"
+        and (m.get("text") or "").strip()
+        and (not parse_iso_dt(m.get("created_at") or "") or parse_iso_dt(m.get("created_at") or "") >= _cutoff_12h)
+    ]
     if not cust_texts:
         return None
 
@@ -1896,11 +1904,11 @@ def _maybe_auto_draft_order(psid: str, customer_name: str, branch: str = "ONLINE
     if not (has_text_addr or has_vision_order_img):
         return None
 
-    # Dedupe: skip if we already created an order/draft for this PSID within the last 3 hours
+    # Dedupe: skip if we already created an order/draft for this PSID within the last 24 hours (survives restarts!)
     latest_o = get_latest_order_by_psid(psid)
     if latest_o:
         odt = parse_iso_dt(latest_o.get("created_at") or "")
-        if odt and (datetime.now(timezone.utc) - odt).total_seconds() < 10800:
+        if odt and (datetime.now(timezone.utc) - odt).total_seconds() < 86400:
             return None
 
     order = extract_order_from_chat(psid, customer_name or "ลูกค้า", msgs, branch or "ONLINE", ad_name or "")

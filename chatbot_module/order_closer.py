@@ -555,6 +555,12 @@ def send_order_draft_to_office(order: Dict[str, Any]) -> Optional[str]:
         return None
 
     oid = order.get("id")
+    # Quality gate: NEVER spam empty/garbage draft cards (e.g. customer just asked "รุ่นนี้ผ้ายืดไหมคะ" with 0฿ & no zipcode!)
+    _amt = float(order.get("amount") or 0)
+    _zip = str(order.get("zipcode") or "").strip()
+    _addr = str(order.get("address") or "").strip()
+    if _amt <= 0 and not _zip and len(_addr) < 25:
+        return None
     # Strict 1-noti lock: if this order already sent a draft card OR same customer/phone already got a draft card today -> skip!
     if order.get("tg_draft_msg_id"):
         return str(order.get("tg_draft_msg_id"))
