@@ -13,9 +13,9 @@ from db import get_settings, update_setting
 _ALERT_COOLDOWN: Dict[Tuple[str, str], float] = {}
 
 _COOLDOWN_SECONDS: Dict[str, int] = {
-    "NEW_CUSTOMER_MSG": 3600,        # 60 min (max 1x/hr, no spam)
-    "ADMIN_ASSIST_PHOTO": 3600,      # 60 min
-    "COMMENT_ALERT": 3600,           # 60 min
+    "NEW_CUSTOMER_MSG": 0,           # Instant on EVERY new customer message 24/7 (even same customer!)
+    "ADMIN_ASSIST_PHOTO": 0,         # Instant on EVERY new customer photo 24/7
+    "COMMENT_ALERT": 0,              # Instant on EVERY new comment 24/7
     "BOT_CANNOT_HANDLE": 21600,      # 6 hours (send once, no repeats)
     "IMAGE_RECEIVED": 14400,         # 4 hours (send once, no repeats)
     "HANDOFF_ORDER": 86400,          # 24 hours (1 draft-order noti per customer/day — ZERO duplicates!)
@@ -27,11 +27,8 @@ _COOLDOWN_SECONDS: Dict[str, int] = {
     "FRAUD_ALERT": 14400,            # 4 hours per psid
 }
 
-# Skip low-priority noise pings during sleep hours (00:00 - 07:29 BKK); real orders/fraud still deliver silently!
+# Only skip sleeping-admin SLA nag pings during 00:00-07:29 BKK; ALL new chats/comments/orders alert 24/7!
 _QUIET_HOURS_SKIP_TYPES = {
-    "NEW_CUSTOMER_MSG",
-    "ADMIN_ASSIST_PHOTO",
-    "COMMENT_ALERT",
     "ADMIN_SLOW_SLA_1M",
     "ADMIN_SLOW_SLA",
 }
@@ -134,7 +131,6 @@ def _send_tg(bot_token: str, chat_id: str, text: str) -> bool:
                 "text": text,
                 "parse_mode": "HTML",
                 "disable_web_page_preview": True,
-                "disable_notification": _is_quiet_hours_bkk(),
             },
             timeout=10,
         )
@@ -157,7 +153,6 @@ def _send_tg_photo(bot_token: str, chat_id: str, photo_url: str, caption: str) -
                     "photo": photo_url,
                     "caption": caption[:1024],
                     "parse_mode": "HTML",
-                    "disable_notification": _is_quiet_hours_bkk(),
                 },
                 timeout=12,
             )

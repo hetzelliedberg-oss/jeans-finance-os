@@ -544,14 +544,26 @@ def _edit_office_draft_card(chat_id: str, msg_id: str, new_text: str) -> None:
         print(f"[OrderCloser] Edit office draft card error: {e}")
 
 
+_DRAFT_NOTI_SENT: Dict[str, float] = {}
+
+
 def send_order_draft_to_office(order: Dict[str, Any]) -> Optional[str]:
-    """Push a ready-to-approve Order Draft card to Office ลพบุรี (-5519732256) with 1-tap Approve/Edit buttons."""
+    """Push a ready-to-approve Order Draft card to Office ลพบุรี (-5519732256) ONCE per customer/day (ZERO duplicates!)."""
     bot_token = os.getenv("TELEGRAM_BOT_TOKEN", "")
     office_chat_id = (os.getenv("TELEGRAM_OFFICE_LOPBURI_CHAT_ID", "-5519732256") or "-5519732256").strip()
     if not bot_token or not office_chat_id:
         return None
 
     oid = order.get("id")
+    # Strict 1-noti lock: if this order already sent a draft card OR same customer/phone already got a draft card today -> skip!
+    if order.get("tg_draft_msg_id"):
+        return str(order.get("tg_draft_msg_id"))
+    _dk = str(order.get("psid") or order.get("phone") or oid or "").strip()
+    _now_ts = time.time()
+    if _dk and (_now_ts - _DRAFT_NOTI_SENT.get(_dk, 0.0)) < 86400:
+        return None
+    if _dk:
+        _DRAFT_NOTI_SENT[_dk] = _now_ts
     base_url = (os.getenv("PUBLIC_BASE_URL", "https://jeans-finance-os-v3.onrender.com") or "https://jeans-finance-os-v3.onrender.com").rstrip("/")
     edit_url = f"{base_url}/chatbot/draft/{oid}"
     block_text = format_shop_order_block(order, bill_no=None, admin_name=order.get("admin_name") or "miw")
