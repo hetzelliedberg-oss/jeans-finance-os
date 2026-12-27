@@ -619,7 +619,8 @@ def parse_order_message(
 
     cust_name = ""
     phone = ""
-    m_name = re.search(r'(?:ชื่อ|ลูกค้า)\s*[:=]?\s*([^\n\r]+)', text)
+    # Always match explicit 'ชื่อ :' FIRST so 'ลูกค้าเก่า**' at top of order never overwrites the real customer name!
+    m_name = re.search(r'ชื่อ\s*[:：=]\s*([^\n\r]+)', text) or re.search(r'ลูกค้า\s*[:：=]\s*([^\n\r]+)', text)
     if m_name:
         cust_name = m_name.group(1).strip()
     m_phone = re.search(r'(?:เบอร์|โทร|tel|phone)\s*[:=]?\s*([0-9\s\-]+)', text, re.IGNORECASE)

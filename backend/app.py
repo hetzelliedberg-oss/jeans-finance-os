@@ -354,17 +354,28 @@ def _enrich_orders_with_myorder(conn, orders_list: list) -> dict:
             continue
 
         raw_txt = str(o.get("raw_text") or "")
+        is_returning = ("ลูกค้าเก่า" in raw_txt) or ("เก่า*" in str(o.get("customer_name") or ""))
+        o["is_returning"] = is_returning
+        # Always surface the REAL customer name & phone (never display bare 'เก่า**'!)
+        m_real_nm = re.search(r"ชื่อ\s*[:：=]\s*([^\n\r]+)", raw_txt)
+        real_nm = m_real_nm.group(1).strip() if m_real_nm else ""
+        if real_nm and (not o.get("customer_name") or "เก่า" in str(o.get("customer_name") or "")):
+            o["customer_name"] = real_nm
+
         ph = _nph(o.get("phone"))
         if not ph:
             m_ph = re.search(r"0[2689][\d\-\s]{7,12}", raw_txt)
             ph = _nph(m_ph.group(0)) if m_ph else ""
+        if ph and not o.get("phone"):
+            o["phone"] = ph
+
         nm = _nnm(o.get("customer_name"))
         if len(nm) < 4 or nm in ("เก่า", "ลูกค้าเก่า"):
-            m_nm = re.search(r"ชื่อ\s*[:：]?\s*([^\n\r]+)", raw_txt)
-            if m_nm:
-                nm = _nnm(m_nm.group(1))
+            if real_nm:
+                nm = _nnm(real_nm)
 
         odate = str(o.get("order_date") or "")[:10]
+        tg_amt = float(o.get("total_sales") or 0)
         cands = []
         if ph and ph in by_ph:
             cands.extend(by_ph[ph])
@@ -382,11 +393,16 @@ def _enrich_orders_with_myorder(conn, orders_list: list) -> dict:
         for c in cands:
             diff = _days_between(odate, str(c.get("order_date") or ""))
             if -1 <= diff <= 12:
-                # Prefer rows with tracking & closest date
-                score = abs(diff) * 10 + (0 if c.get("tracking_no") else 50)
+                mo_amt = float(c.get("amount") or 0)
+                amt_pen = 0 if (tg_amt > 0 and abs(mo_amt - tg_amt) <= 50) else 25
+                neg_pen = 40 if diff < 0 else 0  # Avoid matching a returning VIP's older parcel from yesterday!
+                score = abs(diff) * 10 + neg_pen + amt_pen + (0 if c.get("tracking_no") else 50)
                 if score < best_score:
                     best_score = score
                     best = c
+
+        if best and (not o.get("customer_name") or "เก่า" in str(o.get("customer_name") or "")) and best.get("customer_name"):
+            o["customer_name"] = best.get("customer_name")
 
         try:
             age_days = (today_bkk - datetime.strptime(odate, "%Y-%m-%d").date()).days

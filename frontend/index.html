@@ -414,11 +414,21 @@
             </h2>
             <p class="text-xs text-slate-400 mt-1" id="ordersTotalLabel">แสดงรายการออเดอร์ทั้งหมด</p>
           </div>
-          <div class="flex items-center gap-2">
-            <input type="text" id="orderSearchInput" onkeydown="if(event.key==='Enter') searchOrders()" placeholder="ค้นหาข้อความ/แอดมิน..." class="bg-slate-950 border border-slate-700 rounded-lg px-3 py-1.5 text-xs text-slate-200 outline-none focus:border-indigo-500">
+          <div class="flex flex-wrap items-center gap-2">
+            <input type="text" id="orderSearchInput" onkeydown="if(event.key==='Enter') searchOrders()" placeholder="ค้นหาชื่อ/เบอร์/เลขพัสดุ/แอดมิน..." class="bg-slate-950 border border-slate-700 rounded-lg px-3 py-1.5 text-xs text-slate-200 outline-none focus:border-indigo-500">
             <button onclick="searchOrders()" class="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-500 text-white rounded-lg text-xs font-medium">ค้นหา</button>
             <a href="/chatbot/api/audit-factory/export-claim.xlsx?year=2026" target="_blank" class="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg text-xs font-medium whitespace-nowrap">📥 Excel เคลม MyOrder + Red Flag</a>
           </div>
+        </div>
+        <div id="ordersQuickFilters" class="flex flex-wrap items-center gap-1.5 mb-3 text-[11px]">
+          <button onclick="setMoFilter('ALL')" data-mof="ALL" class="mof-btn px-2.5 py-1 rounded-full bg-indigo-600 text-white font-medium">ทั้งหมด</button>
+          <button onclick="setMoFilter('REDFLAG')" data-mof="REDFLAG" class="mof-btn px-2.5 py-1 rounded-full bg-slate-800 hover:bg-rose-600/30 text-rose-300 border border-rose-500/40">🚩 เฉพาะ Red Flag ทั้งหมด</button>
+          <button onclick="setMoFilter('ISSUE')" data-mof="ISSUE" class="mof-btn px-2.5 py-1 rounded-full bg-slate-800 hover:bg-orange-600/30 text-orange-300 border border-orange-500/40">🚨 ติดปัญหา / ค้างสาขา</button>
+          <button onclick="setMoFilter('RETURNED')" data-mof="RETURNED" class="mof-btn px-2.5 py-1 rounded-full bg-slate-800 hover:bg-rose-700/30 text-rose-300 border border-rose-500/40">↩️ ตีกลับ</button>
+          <button onclick="setMoFilter('WAIT_COD')" data-mof="WAIT_COD" class="mof-btn px-2.5 py-1 rounded-full bg-slate-800 hover:bg-amber-600/30 text-amber-300 border border-amber-500/40">⏳ เซ็นรับ-รอเงิน COD</button>
+          <button onclick="setMoFilter('PRINTED')" data-mof="PRINTED" class="mof-btn px-2.5 py-1 rounded-full bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-600">🖨️ พิมพ์ค้าง</button>
+          <button onclick="setMoFilter('MISSING')" data-mof="MISSING" class="mof-btn px-2.5 py-1 rounded-full bg-slate-800 hover:bg-rose-600/30 text-rose-300 border border-rose-500/40">❌ ยังไม่เปิดบิล</button>
+          <button onclick="setMoFilter('PAID')" data-mof="PAID" class="mof-btn px-2.5 py-1 rounded-full bg-slate-800 hover:bg-emerald-600/30 text-emerald-300 border border-emerald-500/40">💰 เงินเข้า/เซ็นรับแล้ว</button>
         </div>
 
         <div class="overflow-x-auto">
@@ -1800,10 +1810,25 @@ xrp55 2 ตัว
     }
 
     // ---------------- TAB 4: ORDERS ---------------- //
+    let _cachedOrdersData = [];
+    let _activeMoFilter = "ALL";
+
+    function setMoFilter(f) {
+      _activeMoFilter = f;
+      document.querySelectorAll(".mof-btn").forEach(btn => {
+        const active = btn.getAttribute("data-mof") === f;
+        btn.classList.toggle("bg-indigo-600", active);
+        btn.classList.toggle("text-white", active);
+        btn.classList.toggle("ring-1", active);
+        btn.classList.toggle("ring-indigo-400", active);
+      });
+      renderOrdersRows();
+    }
+
     async function loadOrdersTab(searchQuery = "") {
       const start = document.getElementById("inputStartDate").value;
       const end = document.getElementById("inputEndDate").value;
-      let url = `/api/orders?start_date=${start}&end_date=${end}&channel=${currentChannel}&limit=100`;
+      let url = `/api/orders?start_date=${start}&end_date=${end}&channel=${currentChannel}&limit=250`;
       if (searchQuery) url += `&search=${encodeURIComponent(searchQuery)}`;
 
       try {
@@ -1814,11 +1839,29 @@ xrp55 2 ตัว
           ? ` | 💰เงินเข้า/รับแล้ว ${(ms.paid_in||0)+(ms.delivered||0)} • ⏳รอCOD ${ms.signed_wait_cod||0} • 🚚ส่งอยู่ ${ms.in_transit||0} • ⚠️ค้างสาขา/ติดปัญหา ${(ms.at_branch||0)+(ms.delivery_fail||0)} • ↩️ตีกลับ ${ms.returned||0} • 🖨️พิมพ์ค้าง ${ms.stuck_printed||0} • ❌ยังไม่เปิดบิล ${ms.not_in_myorder||0}`
           : "";
         document.getElementById("ordersTotalLabel").innerText = `พบทั้งหมด ${data.total.toLocaleString()} ออเดอร์${msBar}`;
+        _cachedOrdersData = data.orders || [];
+        renderOrdersRows();
+      } catch (err) {
+        console.error("Failed to load orders:", err);
+      }
+    }
 
-        const tbody = document.getElementById("ordersTableBody");
-        tbody.innerHTML = "";
+    function renderOrdersRows() {
+      const tbody = document.getElementById("ordersTableBody");
+      tbody.innerHTML = "";
+      const filtered = _cachedOrdersData.filter(o => {
+        if (_activeMoFilter === "ALL") return true;
+        if (_activeMoFilter === "REDFLAG") return Boolean(o.mo_flag) || ["DELIVERY_FAIL", "AT_BRANCH", "RETURNED", "GHOST_NO_TRK", "SIGNED_WAIT_COD"].includes(o.mo_state);
+        if (_activeMoFilter === "ISSUE") return ["DELIVERY_FAIL", "AT_BRANCH"].includes(o.mo_state);
+        if (_activeMoFilter === "RETURNED") return o.mo_state === "RETURNED";
+        if (_activeMoFilter === "WAIT_COD") return o.mo_state === "SIGNED_WAIT_COD";
+        if (_activeMoFilter === "PRINTED") return ["PRINTED_ONLY", "GHOST_NO_TRK"].includes(o.mo_state);
+        if (_activeMoFilter === "MISSING") return o.mo_state === "NOT_IN_MYORDER";
+        if (_activeMoFilter === "PAID") return ["PAID_IN", "DELIVERED"].includes(o.mo_state);
+        return true;
+      });
 
-        data.orders.forEach(o => {
+      filtered.forEach(o => {
           const tr = document.createElement("tr");
           tr.className = "hover:bg-slate-800/40 transition text-xs";
 
@@ -1860,14 +1903,16 @@ xrp55 2 ตัว
 
           const itemsText = o.items.map(it => `<span class="inline-block bg-slate-950 px-1.5 py-0.5 rounded border border-slate-800 text-indigo-300 font-mono font-medium mr-1 mb-0.5">${it.sku} (${it.size || '-'}) x${it.quantity}</span>`).join("");
 
-          const custName = o.customer_name ? `<span class="text-white font-medium">${o.customer_name}</span>` : `<span class="text-slate-400">${o.sender_name || '-'}</span>`;
+          const vipTag = o.is_returning ? `<span class="ml-1 px-1 py-0.2 rounded bg-amber-500/20 text-amber-300 text-[9px] font-bold">⭐VIP</span>` : "";
+          const phSub = o.phone ? `<div class="text-[10px] font-mono text-slate-400">${o.phone}</div>` : "";
+          const custName = o.customer_name ? `<span class="text-white font-medium">${o.customer_name}</span>${vipTag}${phSub}` : `<span class="text-slate-400">${o.sender_name || '-'}</span>${phSub}`;
           const grossProfit = (Number(o.total_sales || 0) - Number(o.cogs_total || 0));
 
           tr.innerHTML = `
             <td class="py-3 px-3 text-slate-500 font-mono">#${o.id}</td>
             <td class="py-3 px-3 text-slate-300 font-mono whitespace-nowrap">${o.order_date}<br><span class="text-[10px] text-slate-500">${o.order_time ? o.order_time.slice(11) : ''}</span></td>
             <td class="py-3 px-3 whitespace-nowrap">${channelBadge}</td>
-            <td class="py-3 px-3 max-w-[180px] truncate" title="${o.customer_name || ''}">${custName}</td>
+            <td class="py-3 px-3 max-w-[200px] truncate" title="${o.customer_name || ''}">${custName}</td>
             <td class="py-3 px-3">${itemsText}</td>
             <td class="py-3 px-3 text-center whitespace-nowrap">${paymentBadge}</td>
             <td class="py-3 px-3 text-center">${moBadge}</td>
@@ -1877,10 +1922,7 @@ xrp55 2 ตัว
             <td class="py-3 px-3 text-slate-400 max-w-xs truncate" title="${(o.raw_text || '').replace(/"/g, '&quot;')}">${o.raw_text || '-'}</td>
           `;
           tbody.appendChild(tr);
-        });
-      } catch (err) {
-        console.error("Failed to load orders:", err);
-      }
+      });
     }
 
     function searchOrders() {
