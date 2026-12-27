@@ -97,6 +97,19 @@
     </div>
   </header>
 
+  <!-- AUTONOMOUS 24/7 CFO & MYORDER AUDIT STATUS BAR -->
+  <div id="autonomousAgentBar" class="bg-slate-950/95 border-b border-indigo-500/20 text-[11px]">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-1.5 flex flex-wrap items-center justify-between gap-2">
+      <div id="autonomousStatusText" class="flex flex-wrap items-center gap-x-3 gap-y-1 text-slate-300">
+        <span class="inline-flex items-center gap-1.5 text-emerald-400 font-semibold"><span class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>🤖 AI CFO & Audit 24/7</span>
+        <span class="text-slate-500">กำลังโหลดสถานะซิงก์ MyOrder & Red Flag...</span>
+      </div>
+      <div class="flex items-center gap-2">
+        <button id="btnRunAutoAuditNow" onclick="runAutonomousAuditNow()" class="px-2.5 py-1 rounded-md bg-indigo-600/90 hover:bg-indigo-500 text-white font-semibold transition whitespace-nowrap">⚡ รัน Auto-Audit + ส่งสรุป TG</button>
+      </div>
+    </div>
+  </div>
+
   <!-- SUBHEADER: FILTERS & NAVIGATION TABS -->
   <div class="bg-slate-900 border-b border-slate-800/80 sticky top-16 z-40">
     <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-2.5 flex flex-wrap items-center justify-between gap-3">
@@ -1258,6 +1271,7 @@ xrp55 2 ตัว
       loadCurrentReport();
       loadSettings();
       checkTelegramStatus();
+      loadAutonomousStatus();
 
       // Smart Real-time Change Detector: polls 35-byte /api/ping-version every 2s (only reloads full P&L when data actually changes!)
       let _lastDataVersion = "";
@@ -1950,6 +1964,40 @@ xrp55 2 ตัว
     function searchOrders() {
       const q = document.getElementById("orderSearchInput").value.trim();
       loadOrdersTab(q);
+    }
+
+    async function loadAutonomousStatus() {
+      const el = document.getElementById("autonomousStatusText");
+      if (!el) return;
+      try {
+        const r = await fetch("/chatbot/api/autonomous-status");
+        const d = await r.json();
+        const mins = d.myorder_stale_mins;
+        const syncBadge = d.myorder_live_ok
+          ? `<span class="text-emerald-300">📦 MyOrder LIVE (${mins !== null ? mins + ' นาทีที่แล้ว' : 'พร้อม'} • ${Number(d.myorder_total_rows || 0).toLocaleString()} บิล)</span>`
+          : `<span class="text-amber-300">⚠️ MyOrder ค้างซิงก์ ${mins !== null ? Math.round(mins) + ' นาที' : '-'} (เปิดหน้า MyOrder ใน Chrome v2.8)</span>`;
+        const o14 = d.omni_14d || {};
+        const u = d.urgent || {};
+        const urgCnt = (u.delivery_fail || 0) + (u.at_branch_3d || 0) + (u.signed_cod_unpaid_5d || 0);
+        const flagBadge = ((o14.total_omni_flags || 0) + urgCnt) > 0
+          ? `<span class="text-rose-300 font-semibold cursor-pointer underline" onclick="switchTab('orders'); setMoFilter('REDFLAG');">🚩 Red Flag 14วัน: ${o14.total_omni_flags || 0} • กีฟตามด่วน: ${urgCnt} • เคลม COD เดือนนี้ ฿${Number(u.claim_cod_214_month || 0).toLocaleString()}</span>`
+          : `<span class="text-emerald-400">✅ 14วันล่าสุดสะอาด ไม่มี Red Flag</span>`;
+        el.innerHTML = `<span class="inline-flex items-center gap-1.5 text-emerald-400 font-semibold"><span class="w-2 h-2 rounded-full bg-emerald-400"></span>🤖 AI CFO & Audit 24/7</span> ${syncBadge} <span class="text-slate-600">|</span> ${flagBadge} <span class="text-slate-600 hidden md:inline">|</span> <span class="text-slate-400 hidden md:inline">⏰ Auto Brief TG: 12:00 / 18:00 / 22:30</span>`;
+      } catch (e) {}
+    }
+
+    async function runAutonomousAuditNow() {
+      const btn = document.getElementById("btnRunAutoAuditNow");
+      if (btn) { btn.disabled = true; btn.innerText = "⏳ กำลัง Audit + ส่ง TG..."; }
+      try {
+        const r = await fetch("/chatbot/api/autonomous-audit/run-now?send_telegram=true", { method: "POST" });
+        const d = await r.json();
+        await loadAutonomousStatus();
+        if (btn) btn.innerText = d.sent_telegram ? "✅ ส่งสรุป CFO + Audit เข้า TG แล้ว!" : "✅ Audit เสร็จแล้ว!";
+      } catch (e) {
+        if (btn) btn.innerText = "❌ รันไม่สำเร็จ ลองใหม่";
+      }
+      setTimeout(() => { if (btn) { btn.disabled = false; btn.innerText = "⚡ รัน Auto-Audit + ส่งสรุป TG"; } }, 4000);
     }
 
     // ---------------- TAB 5: COST MASTER (70+ SKUs) ---------------- //

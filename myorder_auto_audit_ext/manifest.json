@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "Jeans Around — MyOrder Auto-Audit Sync",
-  "version": "2.7.0",
-  "description": "Fast direct real-time MyOrder sync with all 16 parcel statuses (incl. ตีกลับ/มีปัญหา/จ่ายเงิน COD/รับพัสดุ).",
+  "version": "2.8.0",
+  "description": "Autonomous Real-Time MyOrder Auto-Audit Sync v2.8 (diff-only low bandwidth, catches 0-5B & anonymous rows, auto 3-page status sweep).",
   "permissions": ["alarms", "storage"],
   "host_permissions": [
     "https://*.myorder.ai/*",

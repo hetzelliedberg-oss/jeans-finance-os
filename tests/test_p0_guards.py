@@ -151,4 +151,14 @@ finally:
     except Exception:
         pass
 assert "scan_omni_red_flags" in _mw_src and "scan_omni_red_flags" in _be_src, "T21 OMNI BRAIN NOT WIRED IN WATCHDOG & BACKEND"
-print("T13-T21 ALL GUARDS + OMNI-RED-FLAG BRAIN (1-5B COD/WB, DOUBLE-SHIP, BAD-PH, OFF-BOOK) OK")
+# 22. Autonomous 24/7 CFO & Audit Agent + Ext v2.8.0 V3 lock + DB-backed /api/myorder-command
+from autonomous_cfo_agent import get_autonomous_status, build_cfo_audit_brief
+_ast = get_autonomous_status()
+assert _ast.get("ok") and _ast.get("agent_mode") == "AUTONOMOUS_24_7", f"T22 AUTONOMOUS STATUS FAIL: {_ast}"
+_brief_txt = build_cfo_audit_brief("TestSlot", "2026-12-27")
+assert "AUTONOMOUS CFO & AUDIT BRIEF" in _brief_txt and "Omni-Red-Flag Scoreboard" in _brief_txt, "T22 BRIEF FORMAT FAIL"
+assert "check_and_run_autonomous_schedules" in _app_src and "myorder_pending_command" in _app_src, "T22 SCHEDULER/CMD HOOK MISSING"
+_ext_bg = open(os.path.join(ROOT, "myorder_auto_audit_ext", "background.js"), encoding="utf-8").read()
+_ext_mf = open(os.path.join(ROOT, "myorder_auto_audit_ext", "manifest.json"), encoding="utf-8").read()
+assert "jeans-finance-os-v3.onrender.com" in _ext_bg and '"2.8.0"' in _ext_mf, "T22 EXT V2.8 V3 URL LOCK FAIL"
+print("T13-T22 ALL GUARDS + OMNI-RED-FLAG BRAIN + AUTONOMOUS 24/7 CFO AGENT OK")

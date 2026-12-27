@@ -16,10 +16,10 @@
       const joined = cells.join(" | ");
       const phoneMatch = joined.match(/0[689]\d[\-\s]?\d{3}[\-\s]?\d{4}/);
       const trkMatch = joined.match(/[A-Z]{2}\d{9}TH|TH\d{10,}/i);
-      const amtMatch = joined.match(/(\d{3,6}|\d{1,3},\d{3}|[1-9]\d?)\s*[\(\n\r\s]+(BANK|COD)\)?/i);
+      const amtMatch = joined.match(/(\d{1,3},\d{3}|\d{1,6})\s*[\(\n\r\s]+(BANK|COD)\)?/i);
       const dateMatch = joined.match(/\d{1,2}\/\d{1,2}\/\d{4}(?:\s+\d{2}:\d{2})?/);
       const orderNo = cells.find((c) => /^\d{3,}$/.test(c)) || "";
-      if (!orderNo && !phoneMatch) continue;
+      if (!orderNo && !phoneMatch && !trkMatch) continue;
 
       let cname = "-";
       const phoneCellIdx = cells.findIndex((c) => /0[689]\d[\-\s]?\d{3}[\-\s]?\d{4}/.test(c));
@@ -180,8 +180,8 @@
       el.style.cssText =
         "position:fixed;bottom:68px;right:18px;z-index:2147483647;background:#0f172a;color:#fff;padding:9px 15px;border-radius:999px;font-size:12.5px;font-weight:700;box-shadow:0 4px 16px rgba(0,0,0,.35);cursor:pointer;font-family:sans-serif;";
       el.textContent = isWalletPage()
-        ? "💰 Audit v2.5: คลิกกวาดค่าส่ง/COD/ห่างไกล"
-        : "⚡ Audit v2.5: คลิกกวาดทุกปี (40,000 บิล)";
+        ? "💰 Audit v2.8 LIVE: คลิกกวาดค่าส่ง/COD/ห่างไกล"
+        : "🤖 Audit v2.8 LIVE (Auto): คลิกกวาดทุกหน้า";
       el.addEventListener("click", () => {
         if (isWalletPage()) autoSweepWalletPages(100);
         else autoSweepPages(40, true);
@@ -293,7 +293,7 @@
         }
       }
       badge.style.background = "#15803d";
-      badge.textContent = `✅ กวาดเสร็จ ${totalSent} บิล! (Auto ทุก 5 นาที)`;
+      badge.textContent = `✅ กวาดเสร็จ ${totalSent} บิล! (Auto Real-Time)`;
     } finally {
       sweeping = false;
     }
@@ -384,8 +384,8 @@
   }
 
   chrome.runtime.onMessage.addListener((msg) => {
-    if (msg && msg.type === "TRIGGER_SCRAPE") syncNow(true, Boolean(msg.send_telegram));
-    if (msg && msg.type === "DIRECT_SWEEP") autoSweepPages(msg.max_pages || 15, Boolean(msg.send_telegram));
+    if (msg && msg.type === "TRIGGER_SCRAPE") syncNow(false, Boolean(msg.send_telegram));
+    if (msg && msg.type === "DIRECT_SWEEP") autoSweepPages(msg.max_pages || 3, Boolean(msg.send_telegram));
   });
 
   ensureBadge();

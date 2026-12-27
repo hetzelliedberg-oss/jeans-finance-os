@@ -1434,15 +1434,14 @@ async def ads_monitor_loop() -> None:
             res = await asyncio.to_thread(run_ads_monitor_cycle, dry_run)
             if res.get("paused_count"):
                 print(f"[AdsMonitor] Paused {res['paused_count']} adsets: {[p['adset_id'] for p in res['paused']]}")
-            # Daily 20:00 BKK Cloud Cross-Audit -> Telegram (runs 24/7 even when local PC is OFF)
-            bkk_now = datetime.now(BKK_TZ)
-            today_str = bkk_now.strftime("%Y-%m-%d")
-            if bkk_now.hour == 20 and last_audit_date != today_str:
-                last_audit_date = today_str
-                from myorder_audit import run_myorder_cross_audit
-                rep = await asyncio.to_thread(run_myorder_cross_audit, [], 3)
-                if rep.get("total_myorder_orders", 0) > 0:
-                    await _send_myorder_audit_telegram(rep)
+            # Autonomous 24/7 CFO & Audit Officer (12:00 / 18:00 / 22:30 TG Brief + 6h Cloud Backup + 2h 3-page MyOrder Sweep)
+            try:
+                from autonomous_cfo_agent import check_and_run_autonomous_schedules
+                cfo_res = await asyncio.to_thread(check_and_run_autonomous_schedules)
+                if cfo_res.get("actions"):
+                    print(f"[AutonomousCFO] Executed: {cfo_res['actions']}")
+            except Exception as _cfo_e:
+                print(f"[AutonomousCFO] Error: {_cfo_e}")
         except Exception as e:
             print(f"[AdsMonitor] Error: {e}")
         await asyncio.sleep(300)
@@ -2789,7 +2788,27 @@ async def api_myorder_poll_command():
     global _MYORDER_PENDING_CMD
     cmd = _MYORDER_PENDING_CMD
     _MYORDER_PENDING_CMD = {}
+    if not cmd:
+        raw_db_cmd = (get_settings().get("myorder_pending_command") or "").strip()
+        if raw_db_cmd:
+            update_setting("myorder_pending_command", "")
+            try:
+                cmd = json.loads(raw_db_cmd)
+            except Exception:
+                cmd = {}
     return {"ok": True, "command": cmd or None}
+
+
+@app.get("/api/autonomous-status")
+async def api_autonomous_status():
+    from autonomous_cfo_agent import get_autonomous_status
+    return await asyncio.to_thread(get_autonomous_status)
+
+
+@app.post("/api/autonomous-audit/run-now")
+async def api_autonomous_audit_run_now(send_telegram: bool = True):
+    from autonomous_cfo_agent import run_full_autonomous_cycle_now
+    return await asyncio.to_thread(run_full_autonomous_cycle_now, send_telegram, "⚡ Manual Run")
 
 
 @app.get("/audit-factory")
