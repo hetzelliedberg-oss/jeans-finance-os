@@ -101,4 +101,9 @@ from ads_monitor import DAILY_0700_WHITELIST_IDS
 assert len(DAILY_0700_WHITELIST_IDS) == 9 and len(set(DAILY_0700_WHITELIST_IDS)) == 9, f"T17 WHITELIST FAIL: {DAILY_0700_WHITELIST_IDS}"
 # 18. Return-Customer Red Flag Alert wired into INSTANT_REPLY handler
 assert "find_returned_customer_history" in _app_src and "RED FLAG ลูกค้าเคยตีกลับ" in _app_src, "T18 RETURN RED FLAG NOT WIRED"
-print("T13-T18 reply guard + SKU/Admin-OOS + 07:00 11-campaign whitelist + Return-Customer Red Flag OK")
+# 19. Finance OS <-> MyOrder Auto-Brain Link + Gift Urgent Auto-Alert wired
+_be_src = open(os.path.join(ROOT, "backend", "app.py"), encoding="utf-8").read()
+_mw_src = open(os.path.join(ROOT, "chatbot_module", "movement_watch.py"), encoding="utf-8").read()
+assert "_enrich_orders_with_myorder" in _be_src and "mo_summary" in _be_src, "T19 FINANCE-MYORDER LINK MISSING"
+assert "_send_gift_and_office" in _mw_src and "พัสดุค้างสาขาปลายทาง" in _mw_src, "T19 GIFT AUTO-ALERT MISSING"
+print("T13-T19 ALL GUARDS + FINANCE<->MYORDER AUTO-BRAIN + GIFT AUTO-ALERT OK")

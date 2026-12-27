@@ -21,12 +21,30 @@ def _send_owner(text: str) -> None:
         _send_tg(tok, _owner_id(), text)
 
 
+def _send_gift_and_office(text: str) -> None:
+    """Auto-alert กีฟ (DM + Office ลพบุรี) immediately when a parcel hits นำจ่ายไม่สำเร็จ / ค้างสาขา ≥3 วัน / ตีกลับ."""
+    from telegram_notifier import _send_tg
+    tok = os.getenv("TELEGRAM_BOT_TOKEN", "")
+    if not tok:
+        return
+    st = get_settings()
+    targets = []
+    gift_id = (st.get("TELEGRAM_ADMIN_GIFT_ID") or os.getenv("TELEGRAM_ADMIN_GIFT_ID", "")).strip()
+    office_id = (os.getenv("TELEGRAM_OFFICE_LOPBURI_CHAT_ID", "-5519732256") or "-5519732256").strip()
+    for tid in (gift_id, office_id):
+        if tid and tid not in targets:
+            targets.append(tid)
+    for tid in targets:
+        _send_tg(tok, tid, text)
+
+
 def run_movement_watch() -> Dict[str, Any]:
     from myorder_audit import _get_fin_hub_path, run_audit_factory
     now = datetime.now(BKK)
     today = now.strftime("%Y-%m-%d")
-    d_from = (now - timedelta(days=3)).strftime("%Y-%m-%d")
-    rep = run_audit_factory(d_from, today)
+    d_from_3d = (now - timedelta(days=3)).strftime("%Y-%m-%d")
+    d_from_14d = (now - timedelta(days=14)).strftime("%Y-%m-%d")
+    rep = run_audit_factory(d_from_14d, today)
     b = rep.get("buckets") or {}
     st = get_settings()
     try:
@@ -35,16 +53,19 @@ def run_movement_watch() -> Dict[str, Any]:
         seen = set()
     first_run = not seen
     new: Dict[str, List[str]] = {}
+    gift_urgent: Dict[str, List[str]] = {}
 
-    def add(cat: str, key: str, line: str) -> None:
+    def add(cat: str, key: str, line: str, notify_gift: bool = False) -> None:
         if key in seen:
             return
         seen.add(key)
         if not first_run:
             new.setdefault(cat, []).append(line)
+            if notify_gift:
+                gift_urgent.setdefault(cat, []).append(line)
 
     for x in b.get("paid_not_shipped", []) + b.get("cod_not_shipped", []):
-        if x.get("order_date") >= d_from:
+        if (x.get("order_date") or "") >= d_from_3d:
             try:
                 age_h = (now - datetime.fromisoformat(f"{x['order_date']}T{(x.get('order_time') or '00:00')[:5]}:00").replace(tzinfo=BKK)).total_seconds() / 3600
             except Exception:
@@ -56,7 +77,38 @@ def run_movement_watch() -> Dict[str, Any]:
     for x in b.get("myorder_issues", []):
         ps = x.get("parcel_status") or ""
         if any(k in ps for k in ("นำจ่ายไม่สำเร็จ", "พัสดุมีปัญหา", "สูญหาย", "เสียหาย", "ติดปัญหา")):
-            add("📦 ติดปัญหา/นำจ่ายไม่สำเร็จ (โทรตามก่อนตีกลับ)", f"iss:{x.get('tracking_no')}:{ps}", f"{x.get('customer_name','')[:22]} {x.get('phone','')} ฿{x.get('amount',0):,} {ps} {x.get('tracking_no','')}")
+            add("📦 ติดปัญหา/นำจ่ายไม่สำเร็จ (กีฟรีบโทรตามก่อนตีกลับ!)", f"iss:{x.get('tracking_no')}:{ps}",
+                f"{x.get('order_date','')} {x.get('customer_name','')[:22]} โทร {x.get('phone','')} ฿{x.get('amount',0):,} | {ps} | {x.get('tracking_no','')}", notify_gift=True)
+    # Direct SQLite scan (zero egress!): catch At-Branch >=3 days, Signed COD unpaid >=5 days, and new Returns!
+    try:
+        con = sqlite3.connect(_get_fin_hub_path())
+        con.row_factory = sqlite3.Row
+        mo_rows = con.execute(
+            "SELECT order_date, customer_name, phone, tracking_no, parcel_status, payment_status, amount "
+            "FROM myorder_sync WHERE order_date >= ? AND tracking_no != ''",
+            (d_from_14d,),
+        ).fetchall()
+        con.close()
+        for r in mo_rows:
+            trk = str(r["tracking_no"] or "").upper()
+            ps = str(r["parcel_status"] or "")
+            pstat = str(r["payment_status"] or "")
+            od = str(r["order_date"] or "")[:10]
+            try:
+                age_d = (now.date() - datetime.strptime(od, "%Y-%m-%d").date()).days
+            except Exception:
+                age_d = 0
+            if "ถึงสาขาปลายทาง" in ps and age_d >= 3:
+                add("⏰ พัสดุค้างสาขาปลายทาง ≥3 วัน (กีฟรีบโทรตามก่อนตีกลับ!)", f"br3:{trk}",
+                    f"{od} ({age_d}วัน) {str(r['customer_name'] or '')[:22]} โทร {r['phone'] or ''} ฿{int(r['amount'] or 0):,} | {trk}", notify_gift=True)
+            elif "ตีกลับ" in ps:
+                add("↩️ พัสดุตีกลับใหม่ (กีฟเช็กของเข้าโกดัง+ลงกลุ่มสินค้าตีกลับ+รับเข้า OneDrive!)", f"ret:{trk}",
+                    f"{od} {str(r['customer_name'] or '')[:22]} โทร {r['phone'] or ''} ฿{int(r['amount'] or 0):,} | {trk}", notify_gift=True)
+            elif "รับพัสดุ" in ps and trk.startswith("WA") and "ชำระเงินแล้ว" not in pstat and age_d >= 5:
+                add("💸 เซ็นรับ COD ≥5 วันแต่เงินยังไม่เข้า (ทวง MyOrder!)", f"cod5:{trk}",
+                    f"{od} ({age_d}วัน) {str(r['customer_name'] or '')[:22]} ฿{int(r['amount'] or 0):,} | {trk}", notify_gift=False)
+    except Exception:
+        pass
     for x in b.get("stuck_printed", []):
         if x.get("amount", 0) >= 100 and x.get("order_date", "") < (now - timedelta(days=2)).strftime("%Y-%m-%d"):
             add("🔥 พิมพ์ใบส่งแล้วค้าง >48 ชม.", f"stk:{x.get('tracking_no')}", f"{x.get('order_date')} {x.get('customer_name','')[:22]} ฿{x.get('amount',0):,} {x.get('tracking_no','')}")
@@ -98,4 +150,11 @@ def run_movement_watch() -> Dict[str, Any]:
         if stale_msg:
             parts.append("\n" + stale_msg)
         _send_owner("\n".join(parts)[:3900])
-    return {"ok": True, "first_run_seeded": first_run, "new": {k: len(v) for k, v in new.items()}}
+    if gift_urgent:
+        g_parts = [f"📣 <b>[แจ้งกีฟด่วน! พัสดุติดปัญหา/ค้างสาขา/ตีกลับ — {now.strftime('%d/%m %H:%M')}]</b>"]
+        for cat, items in gift_urgent.items():
+            g_parts.append(f"\n<b>{cat}</b> ({len(items)})")
+            g_parts += [f"• {i}" for i in items[:10]]
+        g_parts.append("\n⚡ <i>รีบโทรประสานลูกค้าก่อนตีกลับ + ถ้าตีกลับเช็กของเข้าโกดังและลงกลุ่มสินค้าตีกลับทันทีค่ะ</i>")
+        _send_gift_and_office("\n".join(g_parts)[:3900])
+    return {"ok": True, "first_run_seeded": first_run, "new": {k: len(v) for k, v in new.items()}, "gift_alerted": sum(len(v) for v in gift_urgent.values())}

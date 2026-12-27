@@ -283,6 +283,182 @@ def get_pnl_report(
     return res
 
 
+def _enrich_orders_with_myorder(conn, orders_list: list) -> dict:
+    """Zero-bandwidth local SQLite join: attach live MyOrder delivery/COD/Red-Flag status onto every Finance OS order."""
+    summary = {
+        "paid_in": 0, "delivered": 0, "signed_wait_cod": 0, "in_transit": 0,
+        "at_branch": 0, "delivery_fail": 0, "returned": 0, "stuck_printed": 0,
+        "not_in_myorder": 0, "swap_flag": 0,
+    }
+    if not orders_list:
+        return summary
+    import re
+    from datetime import datetime, timedelta, timezone
+
+    def _nph(s):
+        d = re.sub(r"\D", "", str(s or ""))
+        if d.startswith("66") and len(d) >= 11:
+            d = "0" + d[2:]
+        return d[-10:] if len(d) >= 9 else d
+
+    def _nnm(s):
+        t = str(s or "").replace("เเ", "แ")
+        t = re.sub(r"[\u200b-\u200f\ufeff]", "", t)
+        t = re.sub(r"\([^)]*\)", "", t).strip().lower()
+        t = re.sub(r"^(คุณ|นางสาว|นาง|นาย|น\.?ส\.?|ดร\.|ผศ\.|พี่|แม่|ผู้รับ|ร้าน)\s*", "", t)
+        return re.sub(r"[\s\.\-\_\*]+", "", t)
+
+    dates = [str(o.get("order_date") or "")[:10] for o in orders_list if o.get("order_date")]
+    if not dates:
+        return summary
+    try:
+        d_min = (datetime.strptime(min(dates), "%Y-%m-%d") - timedelta(days=2)).strftime("%Y-%m-%d")
+        d_max = (datetime.strptime(max(dates), "%Y-%m-%d") + timedelta(days=14)).strftime("%Y-%m-%d")
+    except Exception:
+        d_min, d_max = "2026-01-01", "2027-12-31"
+
+    by_ph, by_nm = {}, {}
+    try:
+        cur = conn.cursor()
+        cur.execute(
+            "SELECT order_date, customer_name, phone, tracking_no, parcel_status, payment_status, payment_method, amount "
+            "FROM myorder_sync WHERE order_date >= ? AND order_date <= ? ORDER BY order_date DESC",
+            (d_min, d_max),
+        )
+        for r in cur.fetchall():
+            row = dict(r)
+            ph = _nph(row.get("phone"))
+            nm = _nnm(row.get("customer_name"))
+            if ph:
+                by_ph.setdefault(ph, []).append(row)
+            if len(nm) >= 4:
+                by_nm.setdefault(nm, []).append(row)
+    except Exception:
+        return summary
+
+    today_bkk = datetime.now(timezone(timedelta(hours=7))).date()
+
+    def _days_between(d1, d2):
+        try:
+            return (datetime.strptime(d2[:10], "%Y-%m-%d").date() - datetime.strptime(d1[:10], "%Y-%m-%d").date()).days
+        except Exception:
+            return 999
+
+    for o in orders_list:
+        ch = str(o.get("source_channel") or "").lower()
+        if ch not in ("online", "live", "live_fb", "order_live"):
+            o["mo_state"] = "STOREFRONT"
+            o["mo_status"] = "หน้าร้านรับของเลย"
+            o["mo_tracking"] = ""
+            o["mo_flag"] = ""
+            continue
+
+        raw_txt = str(o.get("raw_text") or "")
+        ph = _nph(o.get("phone"))
+        if not ph:
+            m_ph = re.search(r"0[2689][\d\-\s]{7,12}", raw_txt)
+            ph = _nph(m_ph.group(0)) if m_ph else ""
+        nm = _nnm(o.get("customer_name"))
+        if len(nm) < 4 or nm in ("เก่า", "ลูกค้าเก่า"):
+            m_nm = re.search(r"ชื่อ\s*[:：]?\s*([^\n\r]+)", raw_txt)
+            if m_nm:
+                nm = _nnm(m_nm.group(1))
+
+        odate = str(o.get("order_date") or "")[:10]
+        cands = []
+        if ph and ph in by_ph:
+            cands.extend(by_ph[ph])
+        if not cands and len(nm) >= 4:
+            if nm in by_nm:
+                cands.extend(by_nm[nm])
+            else:
+                for k, v in by_nm.items():
+                    if len(k) >= 5 and (nm in k or k in nm):
+                        cands.extend(v)
+                        break
+
+        best = None
+        best_score = 9999
+        for c in cands:
+            diff = _days_between(odate, str(c.get("order_date") or ""))
+            if -1 <= diff <= 12:
+                # Prefer rows with tracking & closest date
+                score = abs(diff) * 10 + (0 if c.get("tracking_no") else 50)
+                if score < best_score:
+                    best_score = score
+                    best = c
+
+        try:
+            age_days = (today_bkk - datetime.strptime(odate, "%Y-%m-%d").date()).days
+        except Exception:
+            age_days = 0
+
+        if not best:
+            o["mo_state"] = "NOT_IN_MYORDER"
+            o["mo_status"] = "ยังไม่เปิดบิลใน MyOrder"
+            o["mo_tracking"] = ""
+            o["mo_flag"] = "ยังไม่เปิดบิล >1 วัน!" if age_days >= 1 else ""
+            summary["not_in_myorder"] += 1
+            continue
+
+        trk = str(best.get("tracking_no") or "").strip().upper()
+        ps = str(best.get("parcel_status") or "").strip()
+        pstat = str(best.get("payment_status") or "").strip()
+        o["mo_tracking"] = trk
+        o["mo_status"] = ps or "เปิดบิลแล้ว"
+        flags = []
+
+        # Detect COD <-> Transfer swap risk
+        tg_pay = str(o.get("payment_method") or "")
+        if tg_pay == "ปลายทาง" and trk.startswith("WB"):
+            flags.append("สลับ COD→โอน (เสี่ยงส่งฟรี!)")
+            summary["swap_flag"] += 1
+        elif tg_pay == "โอน" and trk.startswith("WA"):
+            flags.append("โอนแล้วแต่ส่งผิดเป็น COD!")
+            summary["swap_flag"] += 1
+
+        if "ตีกลับ" in ps or "ยกเลิก" in ps:
+            o["mo_state"] = "RETURNED"
+            flags.append("เช็กของกลับโกดัง+กลุ่มตีกลับ!")
+            summary["returned"] += 1
+        elif any(k in ps for k in ("นำจ่ายไม่สำเร็จ", "มีปัญหา", "สูญหาย", "เสียหาย", "ติดต่อไม่ได้")):
+            o["mo_state"] = "DELIVERY_FAIL"
+            flags.append("กีฟรีบโทรตามก่อนตีกลับ!")
+            summary["delivery_fail"] += 1
+        elif "จ่ายเงิน COD" in ps:
+            o["mo_state"] = "PAID_IN"
+            summary["paid_in"] += 1
+        elif "รับพัสดุ" in ps:
+            if trk.startswith("WA") and "ชำระเงินแล้ว" not in pstat:
+                o["mo_state"] = "SIGNED_WAIT_COD"
+                if age_days >= 5:
+                    flags.append(f"เซ็นรับ {age_days} วัน เงิน COD ยังไม่เข้า!")
+                summary["signed_wait_cod"] += 1
+            else:
+                o["mo_state"] = "DELIVERED"
+                summary["delivered"] += 1
+        elif "ถึงสาขาปลายทาง" in ps:
+            o["mo_state"] = "AT_BRANCH"
+            if age_days >= 3:
+                flags.append(f"ค้างสาขา {age_days} วัน รีบโทรตาม!")
+            summary["at_branch"] += 1
+        elif any(k in ps for k in ("กำลังนำส่ง", "ระหว่าง", "รับเข้าระบบ", "อยู่ระหว่าง")):
+            o["mo_state"] = "IN_TRANSIT"
+            summary["in_transit"] += 1
+        elif not trk:
+            o["mo_state"] = "GHOST_NO_TRK"
+            flags.append("ยังไม่มีเลขพัสดุ!")
+            summary["stuck_printed"] += 1
+        else:
+            o["mo_state"] = "PRINTED_ONLY"
+            if age_days >= 2:
+                flags.append(f"พิมพ์ค้าง {age_days} วันยังไม่ส่ง!")
+            summary["stuck_printed"] += 1
+
+        o["mo_flag"] = " | ".join(flags)
+    return summary
+
+
 @app.get("/api/orders")
 def get_orders_list(
     start_date: Optional[str] = None,
@@ -349,11 +525,13 @@ def get_orders_list(
         o_dict["items"] = [dict(it) for it in cur.fetchall()]
         orders_list.append(o_dict)
 
+    mo_summary = _enrich_orders_with_myorder(conn, orders_list)
     conn.close()
     return {
         "total": total_count,
         "limit": limit,
         "offset": offset,
+        "mo_summary": mo_summary,
         "orders": orders_list
     }
 

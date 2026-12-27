@@ -2854,3 +2854,72 @@ async def api_stock_3way_audit_telegram(chat_id: Optional[str] = None):
     ok = bool(tok and _send_tg(tok, target, msg))
     return {"ok": ok, "sent_to": target, "summary": rep.get("summary"), "red_flags": rep.get("red_flags")}
 
+
+@app.get("/api/audit-factory/export-claim.xlsx")
+async def api_export_myorder_claim_xlsx(year: int = 2026):
+    """On-demand zero-disk 3-sheet Excel export: Returned COD 2.14% Claim + Urgent Delivery Issues + Staff Errors."""
+    import io, sqlite3, openpyxl
+    from fastapi.responses import StreamingResponse
+    from myorder_audit import _get_fin_hub_path, run_audit_factory
+
+    def _build_xlsx() -> bytes:
+        d_from, d_to = f"{year}-01-01", f"{year}-12-31"
+        wb = openpyxl.Workbook()
+        wb.remove(wb.active)
+
+        # Sheet 1: ALL Returned COD Parcels (2.14% Claim from MyOrder) — direct from SQLite (NO 60-item cap!)
+        ws1 = wb.create_sheet("1_Claim_COD_2.14_Returns")
+        ws1.append(["OrderDate", "TrackingNo", "Customer", "Phone", "COD_Amount", "COD_Fee_2.14_Claim", "Status"])
+        con = sqlite3.connect(_get_fin_hub_path())
+        con.row_factory = sqlite3.Row
+        ret_rows = con.execute(
+            "SELECT order_date, tracking_no, customer_name, phone, amount, parcel_status "
+            "FROM myorder_sync WHERE order_date >= ? AND order_date <= ? AND parcel_status LIKE '%ตีกลับ%' "
+            "ORDER BY order_date DESC",
+            (d_from, d_to),
+        ).fetchall()
+        tot_cod, tot_fee = 0.0, 0.0
+        for r in ret_rows:
+            trk = str(r["tracking_no"] or "").upper()
+            amt = float(r["amount"] or 0)
+            fee = round(amt * 0.0214, 2) if trk.startswith("WA") and amt > 10 else 0.0
+            tot_cod += amt if fee > 0 else 0.0
+            tot_fee += fee
+            ws1.append([r["order_date"], trk, r["customer_name"], r["phone"], amt, fee, r["parcel_status"]])
+        ws1.append(["TOTAL COD CLAIM", "", f"{len(ret_rows)} rows", "", round(tot_cod, 2), round(tot_fee, 2), ""])
+
+        # Sheet 2: Live At-Risk / Delivery Fail / At-Branch / Signed COD Unpaid (last 30d)
+        ws2 = wb.create_sheet("2_Urgent_Followup_Gift")
+        ws2.append(["OrderDate", "TrackingNo", "Customer", "Phone", "Amount", "Status", "PaymentStatus"])
+        urg_rows = con.execute(
+            "SELECT order_date, tracking_no, customer_name, phone, amount, parcel_status, payment_status "
+            "FROM myorder_sync WHERE order_date >= date('now', '-30 day') AND ("
+            "parcel_status LIKE '%ไม่สำเร็จ%' OR parcel_status LIKE '%ปัญหา%' OR parcel_status LIKE '%ถึงสาขาปลายทาง%' "
+            "OR (parcel_status LIKE '%รับพัสดุ%' AND tracking_no LIKE 'WA%' AND payment_status NOT LIKE '%ชำระเงินแล้ว%')"
+            ") ORDER BY order_date ASC"
+        ).fetchall()
+        for r in urg_rows:
+            ws2.append([r["order_date"], r["tracking_no"], r["customer_name"], r["phone"], r["amount"], r["parcel_status"], r["payment_status"]])
+        con.close()
+
+        # Sheet 3: Staff Swaps + Underpaid + Stuck Printed (Full Year)
+        fac = run_audit_factory(d_from, d_to)
+        b = fac.get("buckets") or {}
+        ws3 = wb.create_sheet("3_Staff_RedFlags")
+        ws3.append(["Category", "OrderDate", "Customer", "Phone", "Amount", "TrackingNo", "Detail"])
+        for cat, key in [("SWAP_COD_TRF", "payment_swaps"), ("UNDERPAID", "real_underpaid"), ("STUCK_48H", "stuck_printed"), ("GHOST_NO_TRK", "no_tracking_ghost"), ("TG_DUP", "exact_dups_tg")]:
+            for x in (b.get(key) or []):
+                ws3.append([cat, x.get("order_date") or x.get("date") or "", x.get("customer_name") or "", x.get("phone") or "", x.get("amount") or x.get("tg_amount") or 0, x.get("tracking_no") or "", x.get("parcel_status") or x.get("swap_type") or ""])
+
+        buf = io.BytesIO()
+        wb.save(buf)
+        return buf.getvalue()
+
+    data = await asyncio.to_thread(_build_xlsx)
+    return StreamingResponse(
+        io.BytesIO(data),
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": f'attachment; filename="MYORDER_AUDIT_CLAIM_{year}.xlsx"'},
+    )
+
+

@@ -430,6 +430,7 @@
                 <th class="py-3 px-3">ลูกค้า / ที่มา</th>
                 <th class="py-3 px-3">สินค้า / ไซส์</th>
                 <th class="py-3 px-3 text-center">ชำระเงิน</th>
+                <th class="py-3 px-3 text-center">สถานะ MyOrder / เงิน</th>
                 <th class="py-3 px-3 text-right">ยอดขาย (บ.)</th>
                 <th class="py-3 px-3 text-right">ต้นทุน COGS</th>
                 <th class="py-3 px-3 text-right">กำไรขั้นต้น</th>
@@ -1807,7 +1808,11 @@ xrp55 2 ตัว
       try {
         const res = await fetch(url);
         const data = await res.json();
-        document.getElementById("ordersTotalLabel").innerText = `พบทั้งหมด ${data.total.toLocaleString()} ออเดอร์`;
+        const ms = data.mo_summary || {};
+        const msBar = (ms.paid_in || ms.delivered || ms.in_transit || ms.at_branch || ms.delivery_fail || ms.returned || ms.not_in_myorder || ms.stuck_printed)
+          ? ` | 💰เงินเข้า/รับแล้ว ${(ms.paid_in||0)+(ms.delivered||0)} • ⏳รอCOD ${ms.signed_wait_cod||0} • 🚚ส่งอยู่ ${ms.in_transit||0} • ⚠️ค้างสาขา/ติดปัญหา ${(ms.at_branch||0)+(ms.delivery_fail||0)} • ↩️ตีกลับ ${ms.returned||0} • 🖨️พิมพ์ค้าง ${ms.stuck_printed||0} • ❌ยังไม่เปิดบิล ${ms.not_in_myorder||0}`
+          : "";
+        document.getElementById("ordersTotalLabel").innerText = `พบทั้งหมด ${data.total.toLocaleString()} ออเดอร์${msBar}`;
 
         const tbody = document.getElementById("ordersTableBody");
         tbody.innerHTML = "";
@@ -1834,6 +1839,24 @@ xrp55 2 ตัว
             paymentBadge = `<span class="px-2 py-0.5 rounded bg-cyan-500/20 text-cyan-400 border border-cyan-500/30 font-medium">เงินสด Cash</span>`;
           }
 
+          const moMap = {
+            PAID_IN: ["💰 เงินเข้าแล้ว", "bg-emerald-500/20 text-emerald-300 border-emerald-500/40"],
+            DELIVERED: ["✅ เซ็นรับแล้ว", "bg-emerald-500/15 text-emerald-400 border-emerald-500/30"],
+            SIGNED_WAIT_COD: ["⏳ เซ็นรับ-รอเงิน COD", "bg-amber-500/20 text-amber-300 border-amber-500/40"],
+            IN_TRANSIT: ["🚚 กำลังนำส่ง", "bg-sky-500/20 text-sky-300 border-sky-500/40"],
+            AT_BRANCH: ["⚠️ ค้างสาขาปลายทาง", "bg-orange-500/25 text-orange-300 border-orange-500/50"],
+            DELIVERY_FAIL: ["🚨 นำจ่ายไม่สำเร็จ!", "bg-rose-600/30 text-rose-200 border-rose-500/60 font-bold"],
+            RETURNED: ["↩️ ตีกลับ!", "bg-rose-700/35 text-rose-200 border-rose-500/70 font-bold"],
+            PRINTED_ONLY: ["🖨️ พิมพ์ใบส่งยังไม่ส่ง", "bg-slate-600/30 text-slate-300 border-slate-500/40"],
+            GHOST_NO_TRK: ["👻 ไร้เลขพัสดุ", "bg-rose-500/25 text-rose-300 border-rose-500/50"],
+            NOT_IN_MYORDER: ["❌ ยังไม่เปิดบิล", "bg-rose-500/20 text-rose-300 border-rose-500/40"],
+            STOREFRONT: ["🏬 หน้าร้าน", "bg-slate-800 text-slate-400 border-slate-700"],
+          };
+          const [moLbl, moCls] = moMap[o.mo_state] || [o.mo_status || "-", "bg-slate-800 text-slate-400 border-slate-700"];
+          const trkHtml = o.mo_tracking ? `<div class="text-[10px] font-mono text-slate-400 mt-0.5">${o.mo_tracking}</div>` : "";
+          const flgHtml = o.mo_flag ? `<div class="text-[10px] text-rose-400 font-semibold mt-0.5">🚩 ${o.mo_flag}</div>` : "";
+          const moBadge = `<span class="inline-block px-2 py-0.5 rounded border ${moCls} whitespace-nowrap">${moLbl}</span>${trkHtml}${flgHtml}`;
+
           const itemsText = o.items.map(it => `<span class="inline-block bg-slate-950 px-1.5 py-0.5 rounded border border-slate-800 text-indigo-300 font-mono font-medium mr-1 mb-0.5">${it.sku} (${it.size || '-'}) x${it.quantity}</span>`).join("");
 
           const custName = o.customer_name ? `<span class="text-white font-medium">${o.customer_name}</span>` : `<span class="text-slate-400">${o.sender_name || '-'}</span>`;
@@ -1846,6 +1869,7 @@ xrp55 2 ตัว
             <td class="py-3 px-3 max-w-[180px] truncate" title="${o.customer_name || ''}">${custName}</td>
             <td class="py-3 px-3">${itemsText}</td>
             <td class="py-3 px-3 text-center whitespace-nowrap">${paymentBadge}</td>
+            <td class="py-3 px-3 text-center">${moBadge}</td>
             <td class="py-3 px-3 text-right font-mono font-bold text-white whitespace-nowrap">฿${formatNumber(o.total_sales)}</td>
             <td class="py-3 px-3 text-right font-mono text-amber-400 whitespace-nowrap">฿${formatNumber(o.cogs_total)}</td>
             <td class="py-3 px-3 text-right font-mono text-emerald-400 font-medium whitespace-nowrap">฿${formatNumber(grossProfit)}</td>
