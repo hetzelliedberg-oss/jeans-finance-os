@@ -68,12 +68,12 @@ chrome.alarms.onAlarm.addListener(async (alarm) => {
   if (!tabs.length) return;
 
   if (alarm.name === "myorder_fast_sync") {
+    // Non-intrusive: scrape any already-open order-complete tab (if >=50 rows visible) AND always run a silent background multi-page sync so staff work is NEVER interrupted and 10-row default NEVER misses 2-5 day old deliveries!
     const completeTab = tabs.find((t) => (t.url || "").includes("order-complete"));
     if (completeTab && completeTab.id) {
       chrome.tabs.sendMessage(completeTab.id, { type: "TRIGGER_SCRAPE", send_telegram: false }).catch(() => {});
-    } else {
-      backgroundSyncUrl(URL_ORDERS, false);
     }
+    backgroundSyncUrl(URL_ORDERS, false);
     return;
   }
   if (alarm.name === "myorder_wallet_sync") {
