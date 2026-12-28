@@ -36,6 +36,11 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 chrome.alarms.create("myorder_fast_sync", { periodInMinutes: 15 });
 chrome.alarms.create("myorder_cmd_poll", { periodInMinutes: 2 });
 
+// Instant dual-sync the moment user reloads extension v2.9.0 (zero wait!)
+chrome.runtime.onInstalled.addListener(() => {
+  backgroundSyncUrl("https://myorder.ai/order-manage/order-success");
+});
+
 async function backgroundSyncUrl(targetUrl) {
   try {
     const tmpTab = await chrome.tabs.create({ url: targetUrl, active: false });
