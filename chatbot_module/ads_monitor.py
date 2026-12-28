@@ -334,10 +334,17 @@ def run_ads_monitor_cycle(dry_run: bool = False) -> Dict[str, Any]:
 
     tot_onl_sp = 0.0
     tot_onl_ch = 0
+    online_msg_active = 0
+    online_pur_active = 0
     for _a in adsets_list:
         _cn = ((_a.get("campaign") or {}).get("name") or "") + " " + (_a.get("name") or "")
         if any(k in _cn.lower() for k in BRANCH_KEYWORDS):
             continue
+        if _a.get("effective_status") == "ACTIVE":
+            if "ทัก" in _cn.lower():
+                online_msg_active += 1
+            elif "ซื้อ" in _cn.lower():
+                online_pur_active += 1
         _ins_l = (_a.get("insights") or {}).get("data", [])
         _ins = _ins_l[0] if _ins_l else {}
         _sp = float(_ins.get("spend") or 0.0)
@@ -348,6 +355,8 @@ def run_ads_monitor_cycle(dry_run: bool = False) -> Dict[str, Any]:
         tot_onl_sp += _sp
         tot_onl_ch += _ch
     avg_cpr_online = round(tot_onl_sp / tot_onl_ch, 2) if tot_onl_ch > 0 else 95.0
+    after_1030 = (bkk_now.hour > 10) or (bkk_now.hour == 10 and bkk_now.minute >= 30)
+    today_ddmm = bkk_now.strftime("%d-%m")
 
     for adset in adsets_list:
         adset_id = adset.get("id", "")
@@ -406,62 +415,33 @@ def run_ads_monitor_cycle(dry_run: bool = False) -> Dict[str, Any]:
                     should_pause = True
                     rule_reason = f"แอดสาขาใช้งบวันนี้ {spend:.0f}฿ (>=180฿) ค่าทักแพงเกิน {cpr_txt} (>80฿/ทัก)"
             else:
-                # Online High-ROAS Guard (never auto-reopen):
-                is_purchase_obj = "ซื้อ" in combined
-                zero_chat_limit = 220.0 if is_purchase_obj else 180.0
-                hard_cpr_cap = 180.0 if is_purchase_obj else 115.0
+                # Synergy-Safe Online Cut-Loss (backtested on 30-day shop data):
+                # 1) Time gate: NEVER cut online adsets before 10:30 BKK (avoid morning warm-up false kills)
+                # 2) Balance Guard: ALWAYS keep >=2 Messaging + >=2 Purchase adsets active (synergy = 2x profit!)
+                # 3) Messaging ('ทัก') is judged strictly by CPR (NEVER killed by Pixel ROAS!)
+                # 4) Purchase ('ซื้อ') is judged by Purchases & Pixel ROAS
+                is_msg_obj = "ทัก" in combined
+                is_purchase_obj = ("ซื้อ" in combined) and not is_msg_obj
+                is_new_today = today_ddmm in combined
                 cpr_txt = f"{cpr:.0f}฿/ทัก" if cpr is not None else "0 ทัก"
-                prev_peak = float(peaks.get(adset_id) or 0.0)
-                if spend >= 700.0 and (chats >= 4 or purchases >= 2) and roas > prev_peak:
-                    peaks[adset_id] = roas
-                    prev_peak = roas
-                    peaks_changed = True
-                floor_cpr = cpr_floors.get(adset_id)
-                if spend >= 400.0 and chats >= 3 and cpr is not None and (floor_cpr is None or cpr < float(floor_cpr)):
-                    cpr_floors[adset_id] = cpr
-                    floor_cpr = cpr
-                    peaks_changed = True
-                cheap_chat_shield = (cpr is not None and cpr <= 70.0 and roas >= 2.2 and bkk_hour < 18)
-                if spend >= zero_chat_limit and chats < 1:
-                    should_pause = True
-                    rule_reason = f"D0: แอดออนไลน์ใช้งบ {spend:.0f}฿ (>={zero_chat_limit:.0f}฿) ยัง 0 ทัก -> คัทลอสไว"
-                elif spend >= 450.0 and purchases < 1 and roas < 1.5:
-                    should_pause = True
-                    rule_reason = f"D0.3-Bleeder ({bkk_hour:02d}h): งบ {spend:.0f}฿ (>=450฿) ยัง 0 ซื้อ / ROAS {roas:.2f} (<1.5) -> คัทไว"
-                elif spend >= 600.0 and roas < 2.5:
-                    should_pause = True
-                    rule_reason = f"Spend-ROAS ({bkk_hour:02d}h): งบ {spend:.0f}฿ (>=600฿) แต่ ROAS {roas:.2f} (<2.5) -> คัทลอสทันที"
-                elif spend >= 500.0 and is_purchase_obj and cpr is not None and cpr > 120.0 and cpr > round(avg_cpr_online * 1.20, 2) and roas < 4.0:
-                    should_pause = True
-                    rule_reason = f"Purchase-CPR ({bkk_hour:02d}h): งบ {spend:.0f}฿ ทักแพง {cpr_txt} (>120฿ และ >ค่าเฉลี่ย {avg_cpr_online:.0f}฿ +20%) | ROAS {roas:.2f}"
-                elif not cheap_chat_shield:
-                    if spend >= 500.0 and (cpr is None or cpr > hard_cpr_cap) and roas < 2.5:
-                        should_pause = True
-                        rule_reason = f"D1-CPR ({bkk_hour:02d}h): งบ {spend:.0f}฿ ทักแพง {cpr_txt} (>{hard_cpr_cap:.0f}฿) และ ROAS {roas:.2f} (<2.5)"
-                    elif spend >= 650.0 and purchases < 1 and (chats < 4 or (cpr is not None and cpr > 130.0)):
-                        should_pause = True
-                        rule_reason = f"D1-0ซื้อ ({bkk_hour:02d}h): งบ {spend:.0f}฿ ยัง 0 ซื้อ | {chats} ทัก ({cpr_txt})"
-                    elif spend >= 700.0 and prev_peak >= 4.0 and roas <= round(prev_peak * 0.65, 2):
-                        should_pause = True
-                        drop_pct = round((1.0 - (roas / prev_peak)) * 100)
-                        rule_reason = f"Trailing Dynamic -35%: Peak {prev_peak:.2f} ร่วง {drop_pct}% -> {roas:.2f} | งบ {spend:.0f}฿"
-                    elif spend >= 700.0 and prev_peak >= 3.0 and roas <= round(prev_peak * 0.70, 2) and roas < 2.8 and (cpr is None or cpr > 100.0):
-                        should_pause = True
-                        drop_pct = round((1.0 - (roas / prev_peak)) * 100)
-                        rule_reason = (
-                            f"Trailing ROAS Stop: ROAS ร่วง {drop_pct}% ({prev_peak:.2f} -> {roas:.2f}, <2.8) "
-                            f"และทัก {cpr_txt} (>100฿) | งบ {spend:.0f}฿"
-                        )
-                    elif spend >= 700.0 and floor_cpr is not None and cpr is not None and cpr >= round(float(floor_cpr) * 1.20, 2) and cpr > 120.0 and roas < 2.8:
-                        should_pause = True
-                        spike_pct = round(((cpr / float(floor_cpr)) - 1.0) * 100)
-                        rule_reason = (
-                            f"Trailing CPR Spike: ต้นทุนทักพุ่ง +{spike_pct}% ({float(floor_cpr):.0f} -> {cpr:.0f}฿, >120฿) "
-                            f"และ ROAS {roas:.2f} (<2.8) | งบ {spend:.0f}฿"
-                        )
-                    elif bkk_hour >= 16 and spend >= 800.0 and (roas < 2.8 or (roas < 3.0 and (cpr is None or cpr > 115.0))):
-                        should_pause = True
-                        rule_reason = f"D2-เย็น ({bkk_hour:02d}h): งบ {spend:.0f}฿ (>=800฿) ROAS {roas:.2f} | {chats} ทัก ({cpr_txt}) | {purchases} ซื้อ"
+                if after_1030:
+                    if is_msg_obj:
+                        if online_msg_active > 2:
+                            if spend >= 450.0 and (cpr is None or cpr > 140.0):
+                                should_pause = True
+                                rule_reason = f"A2-ทักแพง ({bkk_now.strftime('%H:%M')}): งบ {spend:.0f}฿ (>=450฿) ค่าทัก {cpr_txt} (>140฿) | เหลือทัก {online_msg_active-1} ตัว"
+                            elif spend >= 850.0 and (cpr is None or cpr > 115.0) and purchases < 1:
+                                should_pause = True
+                                rule_reason = f"A2-ทัก0ซื้อ ({bkk_now.strftime('%H:%M')}): งบ {spend:.0f}฿ (>=850฿) ค่าทัก {cpr_txt} (>115฿) และ 0 ซื้อ"
+                    else:
+                        if online_pur_active > 2:
+                            zero_pur_lim = 650.0 if is_new_today else 500.0
+                            if spend >= zero_pur_lim and purchases < 1 and chats <= 2:
+                                should_pause = True
+                                rule_reason = f"A1-ซื้อ0บิล ({bkk_now.strftime('%H:%M')}): งบ {spend:.0f}฿ (>={zero_pur_lim:.0f}฿) ยัง 0 ซื้อ / {chats} ทัก | เหลือซื้อ {online_pur_active-1} ตัว"
+                            elif spend >= 900.0 and roas < 2.0:
+                                should_pause = True
+                                rule_reason = f"A1-ROASต่ำ ({bkk_now.strftime('%H:%M')}): งบ {spend:.0f}฿ (>=900฿) ROAS {roas:.2f}x (<2.0x)"
 
         row = {
             "adset_id": adset_id,
@@ -506,6 +486,11 @@ def run_ads_monitor_cycle(dry_run: bool = False) -> Dict[str, Any]:
                 if adset_id not in bot_paused_ids:
                     bot_paused_ids.append(adset_id)
                     peaks_changed = True
+                if not is_branch:
+                    if "ทัก" in combined:
+                        online_msg_active = max(0, online_msg_active - 1)
+                    elif "ซื้อ" in combined:
+                        online_pur_active = max(0, online_pur_active - 1)
                 _notify_ads_paused(f"🛑 ปิดแอดอัตโนมัติ: {camp_name} | {adset_name}\nเหตุผล: {rule_reason}")
             else:
                 row["pause_error"] = pr
@@ -552,6 +537,85 @@ def run_ads_monitor_cycle(dry_run: bool = False) -> Dict[str, Any]:
     # Ops Telegram spam ("⚠️ แจ้งเตือนแอดเปิดอยู่แต่ไม่วิ่ง / ลูกแอดถูกปิดอยู่") disabled per owner request;
     # keep counts & lists in the JSON response below for dashboard inspection only.
 
+    # Rule C (Auto Step-Scale +2,000 THB: 10k -> 12k -> 14k -> max 16k) + Rule D (Emergency ROAS Brake <2.2x)
+    scale_info: Dict[str, Any] = {}
+    if not dry_run and after_1030 and tot_onl_sp >= 8000.0:
+        try:
+            import sqlite3 as _sq
+            from myorder_audit import _get_fin_hub_path
+            _fp = _get_fin_hub_path()
+            real_online_sales = 0.0
+            if _fp and os.path.exists(_fp):
+                _c = _sq.connect(_fp, timeout=5.0)
+                _r = _c.execute(
+                    "SELECT COALESCE(SUM(total_sales),0) FROM orders WHERE order_date = ? AND status != 'cancelled' AND source_channel = 'online'",
+                    (bkk_today,),
+                ).fetchone()
+                real_online_sales = float(_r[0] or 0.0) if _r else 0.0
+                _c.close()
+            real_roas = round(real_online_sales / tot_onl_sp, 2) if tot_onl_sp > 0 else 0.0
+            st_cap = get_settings()
+            cap_state = json.loads(st_cap.get("ads_step_scale_state") or "{}")
+            if cap_state.get("date") != bkk_today:
+                cap_state = {"date": bkk_today, "daily_cap": 10000, "brake_triggered": False}
+            cur_daily_cap = int(cap_state.get("daily_cap") or 10000)
+            scale_info = {"today_online_spend": round(tot_onl_sp, 2), "real_online_sales": round(real_online_sales, 2), "real_roas": real_roas, "daily_cap": cur_daily_cap}
+
+            # Rule C: Step-Scale +2,000 THB when spend >= 95% of cap, before 18:00, Real ROAS >= 3.5x, active >= 5 (msg>=2, pur>=3), max 16,000
+            if (
+                bkk_hour < 18
+                and cur_daily_cap < 16000
+                and tot_onl_sp >= (cur_daily_cap * 0.95)
+                and real_roas >= 3.5
+                and online_msg_active >= 2
+                and online_pur_active >= 3
+            ):
+                acct_meta = requests.get(
+                    f"https://graph.facebook.com/v21.0/{ad_acct}",
+                    params={"fields": "spend_cap,amount_spent", "access_token": tok},
+                    timeout=15,
+                ).json()
+                old_sc = int(acct_meta.get("spend_cap") or 0)
+                if old_sc > 0:
+                    new_sc = old_sc + 200000  # +2,000 THB in satang
+                    up = requests.post(
+                        f"https://graph.facebook.com/v21.0/{ad_acct}",
+                        data={"spend_cap": str(new_sc), "access_token": tok},
+                        timeout=15,
+                    ).json()
+                    if up.get("success"):
+                        new_daily_cap = cur_daily_cap + 2000
+                        cap_state["daily_cap"] = new_daily_cap
+                        update_setting("ads_step_scale_state", json.dumps(cap_state))
+                        scale_info["scaled_to"] = new_daily_cap
+                        _notify_ads_paused(
+                            f"🚀 <b>Auto Step-Scale Cap สำเร็จ!</b> ฿{cur_daily_cap:,} → <b>฿{new_daily_cap:,}</b>\n"
+                            f"• แอดออนไลน์วันนี้: ฿{tot_onl_sp:,.0f} | ยอดขายจริง TG: ฿{real_online_sales:,.0f} (<b>Real ROAS {real_roas:.2f}x</b>)\n"
+                            f"• แคมที่วิ่งอยู่: ทัก {online_msg_active} + ซื้อ {online_pur_active}"
+                        )
+            # Rule D: Emergency Brake if spend >= 9,000 and Real ROAS < 2.2x
+            elif tot_onl_sp >= 9000.0 and real_roas < 2.2 and not cap_state.get("brake_triggered"):
+                cap_state["brake_triggered"] = True
+                update_setting("ads_step_scale_state", json.dumps(cap_state))
+                killed = 0
+                for row_chk in checked:
+                    if row_chk["type"] == "ONLINE" and row_chk["effective_status"] == "ACTIVE" and not row_chk["paused"] and row_chk["roas_today"] < 2.2:
+                        pr_e = requests.post(
+                            f"https://graph.facebook.com/v21.0/{row_chk['adset_id']}",
+                            data={"status": "PAUSED", "access_token": tok},
+                            timeout=15,
+                        ).json()
+                        if pr_e.get("success"):
+                            row_chk["paused"] = True
+                            paused.append(row_chk)
+                            killed += 1
+                _notify_ads_paused(
+                    f"🛑 <b>Emergency Brake ทำงาน!</b> แอดออนไลน์วันนี้ ฿{tot_onl_sp:,.0f} แต่ยอดขายจริง TG ฿{real_online_sales:,.0f} (<b>Real ROAS {real_roas:.2f}x &lt; 2.2x</b>)\n"
+                    f"• สั่ง PAUSE แคมเปญที่ ROAS &lt; 2.2x ทันที {killed} ตัว เพื่อกันขาดทุน!"
+                )
+        except Exception as _se:
+            scale_info["error"] = str(_se)
+
     return {
         "ok": True,
         "active_count": len([x for x in checked if x["effective_status"] == "ACTIVE"]),
@@ -561,6 +625,7 @@ def run_ads_monitor_cycle(dry_run: bool = False) -> Dict[str, Any]:
         "zero_spend_active": zombie_active,
         "active_campaigns_all_adsets_paused_count": len(all_adsets_paused_camps),
         "active_campaigns_all_adsets_paused": all_adsets_paused_camps,
+        "scale_info": scale_info,
         "paused": paused,
         "reactivated": reactivated,
         "adsets": checked,

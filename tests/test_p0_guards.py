@@ -193,4 +193,9 @@ assert '"1300"' in _cfo_src and '"2030"' in _cfo_src and "โอน 1฿ ไร�
 # 27. Full-History Return Alert (count + dates + amounts + total ฿) + Rolling 4-Day Daily Board + Auto Cloud Backup on MyOrder Sync
 assert "รวมยอดตีกลับ" in _app_src and "_LAST_MO_CLOUD_BKP_TS" in _app_src, "T27 RETURN-HISTORY TOTAL OR MO AUTO-BACKUP MISSING"
 assert "เทียบส่งรายวัน 4 วันล่าสุด" in _cfo_src and "งานตามพัสดุ & แพ็กของด่วน" in _cfo_src, "T27 4-DAY BOARD OR OFFICE OPS CARD MISSING"
-print("T13-T27 ALL GUARDS + FULL-HISTORY RETURN ALERT + 4-DAY BOARD + MO AUTO-BACKUP OK")
+# 28. Synergy-Safe Ads Cut-Loss (>=10:30, Balance Guard >=2 Msg + >=2 Pur, CPR-only Msg) + Auto Step-Scale (10k->16k) + Emergency Brake (<2.2x)
+_am_src28 = open(os.path.join(ROOT, "chatbot_module", "ads_monitor.py"), encoding="utf-8").read()
+assert "after_1030" in _am_src28 and "online_msg_active > 2" in _am_src28 and "online_pur_active > 2" in _am_src28, "T28 BALANCE GUARD MISSING"
+assert "cur_daily_cap < 16000" in _am_src28 and "real_roas >= 3.5" in _am_src28 and "real_roas < 2.2" in _am_src28, "T28 STEP-SCALE/BRAKE MISSING"
+
+print("T13-T28 ALL GUARDS + SYNERGY-SAFE ADS CUT-LOSS & STEP-SCALE OK")
