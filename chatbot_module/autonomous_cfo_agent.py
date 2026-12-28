@@ -315,6 +315,15 @@ def check_and_run_autonomous_schedules() -> Dict[str, Any]:
                     f"• 💸 COD 1–499฿: <b>{oc.get('weird_cod_low',0)}</b> | โอน 0–50฿ นอกสาขา/ไร้ประวัติ: <b>{oc.get('weird_wb_suspicious',0)}</b> | สลับโอน↔COD: <b>{ac.get('payment_swaps',0)}</b>",
                     f"• 🖨️ พิมพ์ค้าง >48ชม.: <b>{ac.get('stuck_printed',0)}</b> | TG ไม่ลง MO: <b>{ac.get('paid_not_shipped',0)+ac.get('cod_not_shipped',0)}</b> | ไร้ชื่อ/เบอร์: <b>{oc.get('bad_phone_or_blank',0)}</b>",
                 ]
+                # Rolling 4-day TG -> MyOrder daily fulfillment reconciliation (e.g. Dec 25, 26, 27, 28)
+                d4_rows = (af.get("daily_breakdown") or [])[:4]
+                if d4_rows:
+                    c1.append("<b>📊 เทียบส่งรายวัน 4 วันล่าสุด (TG → MyOrder):</b>")
+                    for dr in d4_rows:
+                        pct_d = round(dr["matched"] / dr["tg_orders"] * 100) if dr.get("tg_orders") else 100
+                        c1.append(f"  • {dr['date']}: TG {dr.get('tg_orders',0)} → MO {dr.get('my_orders',0)} | ตรงกัน {dr.get('matched',0)} ({pct_d}%) | ขาด {dr.get('missing',0)}")
+                if ac.get("extra_in_myorder", 0):
+                    c1.append(f"  • 🕳️ ส่งใน MyOrder แต่ไม่มีใน TG (14วัน): <b>{ac.get('extra_in_myorder',0)}</b> บิล")
                 for x in (ob.get("double_ship_same_day") or [])[:4]:
                     c1.append(f"  ↳ ซ้ำวันเดียว: {x.get('order_date')} {x.get('customer_name')} {x.get('phone')} ({','.join(x.get('trackings') or [])})")
                 for x in (ob.get("double_ship_next_day") or [])[:4]:
@@ -325,6 +334,25 @@ def check_and_run_autonomous_schedules() -> Dict[str, Any]:
                     c1.append(f"  ↳ โอน 1฿ ไร้ประวัติ: {x.get('order_date')} {x.get('customer_name')} {x.get('phone')} ({x.get('tracking_no')})")
                 if _send_owner_tg("\n".join(c1)):
                     actions.append(f"rf_cards:{rcode}")
+
+                # Operational-ONLY Action Card -> Office Lopburi (-5519732256) at 09:30 & 16:30 (STRICTLY ZERO profit/sales/P&L!)
+                if rcode in ("0930", "1630"):
+                    from telegram_notifier import _send_tg
+                    _tok = os.getenv("TELEGRAM_BOT_TOKEN", "")
+                    _off_id = (os.getenv("TELEGRAM_OFFICE_LOPBURI_CHAT_ID", "-5519732256") or "-5519732256").strip()
+                    if _tok and _off_id:
+                        ops_lines = [
+                            f"📋 <b>[งานตามพัสดุ & แพ็กของด่วน — รอบ {now.strftime('%H:%M')}]</b>",
+                            f"• 🖨️ พิมพ์ใบค้าง >48ชม.: <b>{ac.get('stuck_printed',0)}</b> | ❌ TG ยังไม่เปิดบิล: <b>{ac.get('paid_not_shipped',0)+ac.get('cod_not_shipped',0)}</b>",
+                            f"• 👯 ส่งซ้ำวันเดียว: <b>{oc.get('double_ship_same_day',0)}</b> | 🚨 ติดปัญหา/นำจ่ายไม่สำเร็จ: <b>{ac.get('myorder_issues',0)}</b>",
+                        ]
+                        for x in (ob.get("double_ship_same_day") or [])[:3]:
+                            ops_lines.append(f"  ↳ รีบเช็กส่งซ้ำ: {x.get('customer_name')} โทร {x.get('phone')} ({','.join(x.get('trackings') or [])})")
+                        for x in (ab.get("myorder_issues") or [])[:5]:
+                            if any(k in str(x.get("parcel_status") or "") for k in ("ไม่สำเร็จ", "ปัญหา")):
+                                ops_lines.append(f"  ↳ กีฟรีบโทร: {x.get('customer_name')} โทร {x.get('phone')} ({x.get('tracking_no')})")
+                        _send_tg(_tok, _off_id, "\n".join(ops_lines)[:3800])
+                        actions.append(f"office_ops:{rcode}")
             except Exception:
                 pass
 

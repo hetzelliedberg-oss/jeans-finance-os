@@ -451,8 +451,16 @@ async def process_customer_turn(psid: str, trigger_type: str = "INSTANT_REPLY") 
                     _ret_hits = await asyncio.to_thread(find_returned_customer_history, conv.get("customer_name") or "", _ph_cand)
                     if _ret_hits:
                         _ret_seen.add(_ret_key)
-                        _ret_sum = ", ".join(f"{x.get('order_date','')} ฿{int(x.get('amount') or 0):,} ({x.get('tracking_no') or '-'})" for x in _ret_hits[:3])
+                        _ret_tot = sum(int(x.get("amount") or 0) for x in _ret_hits)
+                        _ret_lines = " | ".join(
+                            f"{x.get('order_date','')} ฿{int(x.get('amount') or 0):,} ({x.get('tracking_no') or '-'})"
+                            for x in _ret_hits[:10]
+                        )
                         _last_txt = next(((m.get("text") or "")[:100] for m in reversed(messages) if m.get("sender_role") == "customer"), "")
+                        _ret_reason = (
+                            f"🚨 RED FLAG ลูกค้าเคยตีกลับ {len(_ret_hits)} ครั้ง (รวมยอดตีกลับ ฿{_ret_tot:,}) "
+                            f"[{_ret_lines}] ทักแชทเข้ามา! (ระวังส่ง COD — แนะนำให้โอนก่อน)"
+                        )
                         await asyncio.to_thread(
                             notify_admins_boss_mode,
                             branch,
@@ -460,8 +468,21 @@ async def process_customer_turn(psid: str, trigger_type: str = "INSTANT_REPLY") 
                             psid,
                             "FRAUD_ALERT",
                             _last_txt,
-                            f"🚨 RED FLAG ลูกค้าเคยตีกลับ {len(_ret_hits)} ครั้ง [{_ret_sum}] ทักแชทเข้ามา! (ระวังส่ง COD — แนะนำให้โอนก่อน)",
+                            _ret_reason,
                         )
+                        # Also DM Owner directly so Owner never misses a repeat-returner alert
+                        try:
+                            from autonomous_cfo_agent import _send_owner_tg
+                            await asyncio.to_thread(
+                                _send_owner_tg,
+                                f"🚨 <b>[RED FLAG ลูกค้าเคยตีกลับทักแชท!]</b>\n"
+                                f"👤 <b>{conv.get('customer_name', 'ลูกค้า')}</b>\n"
+                                f"↩️ ประวัติตีกลับทั้งหมด (ตั้งแต่เคยสั่ง): <b>{len(_ret_hits)} ครั้ง | รวม ฿{_ret_tot:,}</b>\n"
+                                + "\n".join(f"  • {x.get('order_date','')} | {x.get('tracking_no') or '-'} | ฿{int(x.get('amount') or 0):,}" for x in _ret_hits[:10])
+                                + f"\n💬 ข้อความล่าสุด: {_last_txt}",
+                            )
+                        except Exception:
+                            pass
             except Exception as _re_err:
                 print(f"[ReturnRedFlag] warn: {_re_err}")
             # 1-second instant reply on new chats! 12s dedup prevents 3x-6x spam bursts (Sribuhom / Bom Simaporn fix)
@@ -2658,6 +2679,19 @@ async def api_myorder_audit(req: MyOrderAuditPayload):
             try:
                 from movement_watch import run_movement_watch
                 await asyncio.to_thread(run_movement_watch)
+            except Exception:
+                pass
+            # Persist freshly synced MyOrder rows to Telegram Cloud DB Backup (throttled 15m) so Render restarts NEVER wipe synced MyOrder rows!
+            try:
+                _now_t = time.time()
+                if _now_t - float(globals().get("_LAST_MO_CLOUD_BKP_TS", 0.0)) >= 900:
+                    globals()["_LAST_MO_CLOUD_BKP_TS"] = _now_t
+                    import sys as _sys
+                    _be = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "backend")
+                    if _be not in _sys.path:
+                        _sys.path.insert(0, _be)
+                    from telegram_cloud_backup import backup_db_to_telegram
+                    await asyncio.to_thread(backup_db_to_telegram, False)
             except Exception:
                 pass
         asyncio.create_task(_instant_watch())

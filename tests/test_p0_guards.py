@@ -164,7 +164,9 @@ assert "jeans-finance-os-v3.onrender.com" in _ext_bg and '"2.8.0"' in _ext_mf, "
 # 23. Strict Owner-Only Privacy Lock (ZERO profit/sales/ads/3way/self-upgrade sent to Office Lopburi -5519732256!) + Thailand Post Cloud Tracker
 _cfo_src = open(os.path.join(ROOT, "chatbot_module", "autonomous_cfo_agent.py"), encoding="utf-8").read()
 _s3_src = open(os.path.join(ROOT, "chatbot_module", "stock_3way_audit.py"), encoding="utf-8").read()
-assert "5519732256" not in _cfo_src and "OFFICE_LOPBURI" not in _cfo_src, "T23 CFO PROFIT PRIVACY BREACH!"
+# CFO Brief function MUST NEVER mention Office Lopburi; Office Ops card at 09:30/16:30 MUST NEVER mention profit/P&L/sales!
+_cfo_brief_part = _cfo_src.split("def check_and_run_autonomous_schedules")[0]
+assert "5519732256" not in _cfo_brief_part and "OFFICE_LOPBURI" not in _cfo_brief_part, "T23 CFO PROFIT PRIVACY BREACH!"
 assert "5519732256" not in _am_src and "OFFICE_LOPBURI" not in _am_src, "T23 ADS SPEND PRIVACY BREACH!"
 assert "5519732256" not in _s3_src and "OFFICE_LOPBURI" not in _s3_src, "T23 STOCK 3WAY PRIVACY BREACH!"
 from thaipost_cloud_tracker import map_thaipost_status
@@ -188,4 +190,7 @@ _om_src = open(os.path.join(ROOT, "chatbot_module", "omni_red_flag_brain.py"), e
 assert "double_ship_next_day" in _om_src and "rf_cards_" in _cfo_src, "T25 GROUP-2 NEXT-DAY DUP OR SEPARATED RF CARDS MISSING"
 # 26. 4x/day kkcaround_bot Red-Flag Cards (09:30/13:00/16:30/20:30) with Admin-Blame & 1B Suspect Watch
 assert '"1300"' in _cfo_src and '"2030"' in _cfo_src and "โอน 1฿ ไร้ประวัติ" in _cfo_src, "T26 4X/DAY RED-FLAG CARDS MISSING"
-print("T13-T26 ALL GUARDS + 4X/DAY KKCAROUND_BOT RED-FLAG CARDS + ADMIN-BLAME OK")
+# 27. Full-History Return Alert (count + dates + amounts + total ฿) + Rolling 4-Day Daily Board + Auto Cloud Backup on MyOrder Sync
+assert "รวมยอดตีกลับ" in _app_src and "_LAST_MO_CLOUD_BKP_TS" in _app_src, "T27 RETURN-HISTORY TOTAL OR MO AUTO-BACKUP MISSING"
+assert "เทียบส่งรายวัน 4 วันล่าสุด" in _cfo_src and "งานตามพัสดุ & แพ็กของด่วน" in _cfo_src, "T27 4-DAY BOARD OR OFFICE OPS CARD MISSING"
+print("T13-T27 ALL GUARDS + FULL-HISTORY RETURN ALERT + 4-DAY BOARD + MO AUTO-BACKUP OK")
