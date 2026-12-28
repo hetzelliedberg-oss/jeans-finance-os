@@ -60,6 +60,7 @@ def calculate_pnl(start_date: str, end_date: str, channel: str = "consolidated")
     kkc_labor_weekday = float(settings.get("KKC_LABOR_WEEKDAY", "460.0"))
     kkc_labor_weekend = float(settings.get("KKC_LABOR_WEEKEND", "500.0"))
     kkc_misc_rate = float(settings.get("KKC_MISC_PER_ORDER", "6.0"))
+    kkc_opening_date = settings.get("KKC_OPENING_DATE", "2026-01-01")
 
     korat_labor_daily = float(settings.get("KORAT_LABOR_DAILY", "460.0"))
     korat_labor_weekday = float(settings.get("KORAT_LABOR_WEEKDAY", str(korat_labor_daily)))
@@ -132,9 +133,10 @@ def calculate_pnl(start_date: str, end_date: str, channel: str = "consolidated")
     kkc_gross_profit = kkc_gross_sales - kkc_cogs
     kkc_gross_margin = (kkc_gross_profit / kkc_gross_sales * 100) if kkc_gross_sales > 0 else 0.0
 
-    kkc_rent = sum(get_kkc_daily_rent(d) for d in dates_list)
-    kkc_rent_desc = f"{get_kkc_daily_rent(dates_list[0]):,.2f} บ./วัน" if days_count == 1 else f"สัญญา 27,214 บ./เดือน ({kkc_rent:,.2f} บ.)"
-    kkc_labor = sum(kkc_labor_weekend if d.weekday() in [4, 5, 6] else kkc_labor_weekday for d in dates_list)
+    active_kkc_dates = [d for d in dates_list if d.strftime("%Y-%m-%d") >= kkc_opening_date]
+    kkc_rent = sum(get_kkc_daily_rent(d) for d in active_kkc_dates)
+    kkc_rent_desc = (f"{get_kkc_daily_rent(dates_list[0]):,.2f} บ./วัน" if active_kkc_dates else "ยังไม่เปิดสาขา (0 บ.)") if days_count == 1 else f"สัญญา 27,214 บ./เดือน ({kkc_rent:,.2f} บ.)"
+    kkc_labor = sum(kkc_labor_weekend if d.weekday() in [4, 5, 6] else kkc_labor_weekday for d in active_kkc_dates)
     kkc_misc = kkc_orders_count * kkc_misc_rate
     kkc_ads = fb_kkc_spend
     kkc_expenses = kkc_rent + kkc_labor + kkc_misc + kkc_ads
@@ -149,11 +151,10 @@ def calculate_pnl(start_date: str, end_date: str, channel: str = "consolidated")
     korat_gross_profit = korat_gross_sales - korat_cogs
     korat_gross_margin = (korat_gross_profit / korat_gross_sales * 100) if korat_gross_sales > 0 else 0.0
 
-    korat_rent = sum(get_korat_daily_rent(d) for d in dates_list)
-    korat_rent_desc = f"{get_korat_daily_rent(dates_list[0]):,.2f} บ./วัน" if days_count == 1 else f"สัญญา 32,100 บ./เดือน ({korat_rent:,.2f} บ.)"
-    
-    # Calculate Korat labor (for active dates from opening)
+    # Calculate Korat rent & labor ONLY for active dates from opening (pre-opening = Ads only!)
     active_korat_dates = [d for d in dates_list if d.strftime("%Y-%m-%d") >= korat_opening_date]
+    korat_rent = sum(get_korat_daily_rent(d) for d in active_korat_dates)
+    korat_rent_desc = (f"{get_korat_daily_rent(dates_list[0]):,.2f} บ./วัน" if active_korat_dates else "ยังไม่เปิดสาขา (0 บ.)") if days_count == 1 else f"สัญญา 32,100 บ./เดือน ({korat_rent:,.2f} บ.)"
     korat_labor = sum(korat_labor_weekend if d.weekday() in [4, 5, 6] else korat_labor_weekday for d in active_korat_dates)
     if korat_labor_weekday == korat_labor_weekend:
         korat_labor_desc = f"{korat_labor_weekday:,.0f} บ./วัน"
@@ -527,24 +528,26 @@ def calculate_pnl(start_date: str, end_date: str, channel: str = "consolidated")
             on_ads
         )
 
-        d_kkc_labor = kkc_labor_weekend if d.weekday() in [4, 5, 6] else kkc_labor_weekday
+        d_kkc_rent = get_kkc_daily_rent(d) if d_str >= kkc_opening_date else 0.0
+        d_kkc_labor = (kkc_labor_weekend if d.weekday() in [4, 5, 6] else kkc_labor_weekday) if d_str >= kkc_opening_date else 0.0
         d_kkc_exp = (
-            get_kkc_daily_rent(d) +
+            d_kkc_rent +
             d_kkc_labor +
             (len(d_kkc_orders) * kkc_misc_rate) +
             kkc_ads_val
         )
 
+        d_korat_rent = get_korat_daily_rent(d) if d_str >= korat_opening_date else 0.0
         d_korat_labor = (korat_labor_weekend if d.weekday() in [4, 5, 6] else korat_labor_weekday) if d_str >= korat_opening_date else 0.0
         d_korat_exp = (
-            get_korat_daily_rent(d) +
+            d_korat_rent +
             d_korat_labor +
             (len(d_korat_orders) * korat_misc_rate) +
             korat_ads_val
         )
 
         d_udn_rent = get_udn_daily_rent(d) if d_str >= udn_opening_date else 0.0
-        d_udn_labor = udn_labor_daily if d_str >= udn_opening_date else 0.0
+        d_udn_labor = (udn_labor_weekend if d.weekday() in [4, 5, 6] else udn_labor_weekday) if d_str >= udn_opening_date else 0.0
         d_udn_exp = (
             d_udn_rent +
             d_udn_labor +
