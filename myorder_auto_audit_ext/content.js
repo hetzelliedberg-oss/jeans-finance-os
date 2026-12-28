@@ -390,8 +390,10 @@
       const upd = {};
       for (const a of links) {
         const txt = (a.innerText || a.textContent || "").trim();
-        if (txt.includes("คำสั่งซื้อสำเร็จ") && a.href) upd.myorder_success_url = a.href;
-        if (txt.includes("คำสั่งซื้อรอจัดส่ง") && a.href) upd.myorder_complete_url = a.href;
+        const href = a.href || "";
+        if (txt.includes("คำสั่งซื้อสำเร็จ") && href) upd.myorder_success_url = href;
+        if (txt.includes("คำสั่งซื้อรอจัดส่ง") && href) upd.myorder_complete_url = href;
+        if ((href.toLowerCase().includes("/wallet") || txt.includes("กระเป๋าเงิน")) && href) upd.myorder_wallet_url = href;
       }
       if (Object.keys(upd).length && chrome.storage && chrome.storage.local) {
         chrome.storage.local.set(upd);

@@ -32,8 +32,9 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   }
 });
 
-// Bandwidth-saver: sync every 15 min on BOTH order-complete & order-success + remote command poll every 2 min
+// Bandwidth-saver: sync every 15 min on BOTH order-complete & order-success + Wallet shipping/COD fees every 60 min + remote command poll every 2 min
 chrome.alarms.create("myorder_fast_sync", { periodInMinutes: 15 });
+chrome.alarms.create("myorder_wallet_sync", { periodInMinutes: 60 });
 chrome.alarms.create("myorder_cmd_poll", { periodInMinutes: 2 });
 
 // Instant reconnect + dual-sync when user reloads extension v2.9.1 (fixes 'Extension context invalidated'!)
@@ -81,6 +82,21 @@ chrome.alarms.onAlarm.addListener(async (alarm) => {
     }
     if (!hasSuccess) backgroundSyncUrl(successUrl);
     if (!hasComplete) backgroundSyncUrl(completeUrl);
+    return;
+  }
+  if (alarm.name === "myorder_wallet_sync") {
+    const stW = await chrome.storage.local.get(["myorder_wallet_url"]);
+    const walletUrl = (stW && stW.myorder_wallet_url) || "https://myorder.ai/wallet";
+    const hasWallet = tabs.some((t) => (t.url || "").toLowerCase().includes("/wallet"));
+    if (hasWallet) {
+      for (const tab of tabs) {
+        if ((tab.url || "").toLowerCase().includes("/wallet") && tab.id) {
+          chrome.tabs.sendMessage(tab.id, { type: "TRIGGER_SCRAPE", send_telegram: false }).catch(() => {});
+        }
+      }
+    } else {
+      backgroundSyncUrl(walletUrl);
+    }
     return;
   }
   if (alarm.name === "myorder_cmd_poll") {
