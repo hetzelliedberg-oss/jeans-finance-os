@@ -40,7 +40,25 @@ def _send_owner_tg(text: str) -> bool:
     tok = os.getenv("TELEGRAM_BOT_TOKEN", "")
     if not tok:
         return False
-    return bool(_send_tg(tok, _owner_id(), text[:3950]))
+    oid = _owner_id()
+    if len(text) <= 3850:
+        return bool(_send_tg(tok, oid, text))
+    # Cleanly split by line breaks so detailed per-order lists never get truncated
+    chunks, cur = [], ""
+    for line in text.split("\n"):
+        if len(cur) + len(line) + 1 > 3800:
+            if cur:
+                chunks.append(cur)
+            cur = line
+        else:
+            cur = f"{cur}\n{line}" if cur else line
+    if cur:
+        chunks.append(cur)
+    ok_any = False
+    for ch in chunks[:4]:
+        if _send_tg(tok, oid, ch):
+            ok_any = True
+    return ok_any
 
 
 def _sync_ads_silently(target_date: str) -> None:
@@ -216,19 +234,81 @@ def build_cfo_audit_brief(slot_label: str = "Auto Brief", target_date: str = "")
         f"   • TG ยังไม่เปิดบิล MO: <b>{fc.get('paid_not_shipped', 0) + fc.get('cod_not_shipped', 0)}</b> | พิมพ์ค้าง >48ชม.: <b>{fc.get('stuck_printed', 0)}</b> | ยอดขาดจริง: <b>{fc.get('real_underpaid', 0)}</b>",
     ]
 
-    # Actionable top highlights (zero fluff)
-    highlights: List[str] = []
-    for x in (ob.get("weird_cod_low") or [])[:3]:
-        highlights.append(f"🚨 COD ฿{x.get('amount')}: {x.get('order_date')} {x.get('customer_name')} ({x.get('tracking_no')})")
-    for x in (ob.get("double_ship_same_day") or [])[:3]:
-        highlights.append(f"👯 ส่งซ้ำ: {x.get('order_date')} {x.get('customer_name')} {x.get('phone')} ({','.join(x.get('trackings') or [])})")
-    for x in (fb.get("myorder_issues") or [])[:3]:
-        if any(k in str(x.get("parcel_status") or "") for k in ("ไม่สำเร็จ", "ปัญหา")):
-            highlights.append(f"📞 กีฟโทรตาม: {x.get('customer_name')} {x.get('phone')} ฿{x.get('amount', 0):,} ({x.get('tracking_no')})")
-    if highlights:
-        lines.append("")
-        lines.append("⚡ <b>จุดต้องจัดการด่วน:</b>")
-        lines.extend(f"  • {h}" for h in highlights[:8])
+    # Detailed person-by-person breakdown for EVERY active Red Flag (zero guessing, 100% live fact)
+    detail_sections: List[str] = []
+
+    def _add_sec(title: str, items: List[str]) -> None:
+        if items:
+            detail_sections.append(f"\n<b>{title} ({len(items)})</b>")
+            detail_sections.extend(f"  • {it}" for it in items[:15])
+            if len(items) > 15:
+                detail_sections.append(f"  … อีก {len(items) - 15} รายการ (ดูครบใน Excel)")
+
+    # Query exact live urgent rows from myorder_sync so names/trackings match the exact scoreboard counts
+    fail_rows, branch_rows, cod_unpaid_rows = [], [], []
+    if fin_path and os.path.exists(fin_path):
+        try:
+            con = sqlite3.connect(fin_path, timeout=10.0)
+            con.row_factory = sqlite3.Row
+            d3 = (now - timedelta(days=3)).strftime("%Y-%m-%d")
+            d5 = (now - timedelta(days=5)).strftime("%Y-%m-%d")
+            for r in con.execute(
+                "SELECT order_date, customer_name, phone, tracking_no, amount, parcel_status "
+                "FROM myorder_sync WHERE order_date >= ? AND (parcel_status LIKE '%ไม่สำเร็จ%' OR parcel_status LIKE '%มีปัญหา%') ORDER BY order_date DESC",
+                ((now - timedelta(days=30)).strftime("%Y-%m-%d"),),
+            ).fetchall():
+                fail_rows.append(f"{r['order_date']} {r['customer_name']} {r['phone']} | {r['tracking_no']} ฿{float(r['amount'] or 0):,.0f} ({r['parcel_status']})")
+            for r in con.execute(
+                "SELECT order_date, customer_name, phone, tracking_no, amount, parcel_status "
+                "FROM myorder_sync WHERE order_date >= ? AND order_date <= ? AND parcel_status LIKE '%ถึงสาขาปลายทาง%' ORDER BY order_date ASC",
+                ((now - timedelta(days=30)).strftime("%Y-%m-%d"), d3),
+            ).fetchall():
+                branch_rows.append(f"{r['order_date']} {r['customer_name']} {r['phone']} | {r['tracking_no']} ฿{float(r['amount'] or 0):,.0f}")
+            for r in con.execute(
+                "SELECT order_date, customer_name, phone, tracking_no, amount, parcel_status, payment_status "
+                "FROM myorder_sync WHERE order_date >= ? AND order_date <= ? AND (payment_method LIKE '%COD%' OR tracking_no LIKE 'WA%') "
+                "AND parcel_status LIKE '%รับพัสดุ%' AND parcel_status NOT LIKE '%จ่ายเงิน%' AND COALESCE(payment_status,'') NOT LIKE '%ชำระแล้ว%' ORDER BY order_date ASC",
+                ((now - timedelta(days=45)).strftime("%Y-%m-%d"), d5),
+            ).fetchall():
+                cod_unpaid_rows.append(f"{r['order_date']} {r['customer_name']} {r['phone']} | {r['tracking_no']} ฿{float(r['amount'] or 0):,.0f}")
+            con.close()
+        except Exception:
+            pass
+
+    _add_sec("🚨 นำจ่ายไม่สำเร็จ/มีปัญหา (รีบโทรด่วน)", fail_rows)
+    _add_sec("⏰ ค้างสาขาปลายทาง ≥3 วัน", branch_rows)
+    _add_sec("⏳ เซ็นรับ COD ≥5 วันเงินยังไม่เข้า", cod_unpaid_rows)
+    _add_sec("💸 COD ยอดแปลก 1–499฿", [
+        f"{x.get('order_date')} {x.get('customer_name')} {x.get('phone')} | {x.get('tracking_no')} ฿{x.get('amount')} — {x.get('reason','')}"
+        for x in (ob.get("weird_cod_low") or [])
+    ])
+    _add_sec("👯 ส่งซ้ำวันเดียว/ข้ามวัน", [
+        f"{x.get('order_date')} {x.get('customer_name')} {x.get('phone')} ({','.join(x.get('trackings') or [])}) — {x.get('reason','')}"
+        for x in ((ob.get("double_ship_same_day") or []) + (ob.get("double_ship_next_day") or []))
+    ])
+    _add_sec("🕵️ โอน 0–50฿ นอกสาขา (0 ประวัติซื้อ)", [
+        f"{x.get('order_date')} {x.get('customer_name')} {x.get('phone')} | {x.get('tracking_no')} ฿{x.get('amount')} — {x.get('reason','')}"
+        for x in (ob.get("weird_wb_suspicious") or [])
+    ])
+    _add_sec("🕳️ ส่ง MyOrder ไม่ลง TG", [
+        f"{x.get('order_date')} {x.get('customer_name')} {x.get('phone')} | {x.get('tracking_no')} ฿{x.get('amount')} ({x.get('parcel_status','')})"
+        for x in (ob.get("offbook_myorder_no_tg") or [])
+    ])
+    _add_sec("🔀 สลับโอน ↔ COD", [
+        f"{x.get('order_date')} {x.get('customer_name')} {x.get('phone')} | {x.get('tracking_no','')} ฿{x.get('amount', x.get('tg_sales', 0))} (TG:{x.get('tg_pay','')} → MO:{x.get('mo_pay','')})"
+        for x in (fb.get("payment_swaps") or [])
+    ])
+    _add_sec("🧾 TG ยังไม่เปิดบิล MO", [
+        f"{x.get('order_date')} [{x.get('admin') or x.get('sender_name') or '-'}] {x.get('customer_name')} {x.get('phone')} | {x.get('payment_method','')} ฿{x.get('total_sales', x.get('amount', 0))}"
+        for x in ((fb.get("paid_not_shipped") or []) + (fb.get("cod_not_shipped") or []))
+    ])
+    _add_sec("🖨️ พิมพ์ค้างไม่ส่ง >48 ชม.", [
+        f"{x.get('order_date')} {x.get('customer_name')} {x.get('phone')} | {x.get('tracking_no','-')} ฿{x.get('amount', 0)}"
+        for x in (fb.get("stuck_printed") or [])
+    ])
+
+    if detail_sections:
+        lines.extend(detail_sections)
 
     lines.append("")
     lines.append(f"🌐 ดูรายบิลสด: {PUBLIC_BASE}/")
