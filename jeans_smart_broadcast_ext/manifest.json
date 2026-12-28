@@ -1,0 +1,21 @@
+{
+  "manifest_version": 3,
+  "name": "Jeans Around — Smart AI Broadcast >24h",
+  "version": "1.0.0",
+  "description": "AI Context-Aware 3-Enter Follow-Up & Broadcast (>24h) on Meta Business Suite Inbox with 4 Anti-Ban Guardrails.",
+  "permissions": ["storage"],
+  "host_permissions": [
+    "https://business.facebook.com/*",
+    "https://jeans-finance-os-v3.onrender.com/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": ["https://business.facebook.com/latest/inbox/*"],
+      "js": ["content.js"],
+      "run_at": "document_idle"
+    }
+  ]
+}

@@ -2628,6 +2628,77 @@ async def api_delete_product(sku: str):
     return {"ok": delete_product_catalog(sku)}
 
 
+class SmartBroadcastDraftPayload(BaseModel):
+    customer_name: str = ""
+    recent_messages: List[str] = []
+    mode: str = "followup"  # "followup" | "promo"
+    promo_text: str = ""
+
+
+@app.post("/api/smart-broadcast-draft")
+async def api_smart_broadcast_draft(req: SmartBroadcastDraftPayload):
+    """Lightweight context-aware 3-Enter AI drafter for Jeans Smart Broadcast >24h Chrome Extension."""
+    cname = (req.customer_name or "").strip()
+    msgs = [str(m or "").strip() for m in (req.recent_messages or []) if str(m or "").strip()][-10:]
+    joined = "\n".join(msgs)
+
+    # 1. Hard safety skips: explicit rejection or serial returner (>=2 returns in myorder_sync)
+    if re.search(r"(ไม่เอา|ไม่รับ|ยังไม่เอา|รำคาญ|อย่าทัก|ไม่ต้องทัก|เลิกส่ง|บล็อก|สแปม|ซื้อแล้ว|ได้ของแล้ว)", joined, re.I):
+        return {"action": "SKIP", "reason": "ลูกค้าปฏิเสธ/ซื้อแล้ว", "bubbles": []}
+    try:
+        from myorder_audit import find_return_history_for_customer
+        ret_hist = await asyncio.to_thread(find_return_history_for_customer, "", cname)
+        if len(ret_hist or []) >= 2:
+            return {"action": "SKIP", "reason": f"เคยตีกลับ {len(ret_hist)} ครั้ง", "bubbles": []}
+    except Exception:
+        pass
+
+    # 2. Generate unique, warm, context-aware 3-Enter bubbles using gemini-2.5-flash
+    api_key = (os.getenv("GEMINI_API_KEY") or "").strip()
+    promo = (req.promo_text or "").strip()
+    if api_key:
+        prompt = (
+            "คุณคือแอดมินร้านยีนส์ Jeans Around พูดจาอ้อนๆ เป็นกันเอง สั้น กระชับ (ภาษาไทย)\n"
+            f"ชื่อลูกค้า: {cname}\n"
+            f"โหมด: {'ตามปิดการขายจากบริบทแชทเดิม' if req.mode == 'followup' else 'ชวนดูไลฟ์/แจ้งโปรโมชั่น'}\n"
+            f"ข้อความโปร/ลิงก์ (ถ้ามี): {promo or '-'}\n"
+            f"ประวัติแชทล่าสุด:\n{joined[:1200]}\n\n"
+            "กฎเหล็ก:\n"
+            "1) ห้ามแต่งรหัสสินค้า/ราคา/สต็อกขึ้นมาเองถ้าไม่มีในประวัติแชท\n"
+            "2) ถ้าลูกค้าบอกไม่เอา/ไม่สะดวก/เพิ่งโอนสั่งเสร็จแล้ว ให้ตอบ JSON {\"action\":\"SKIP\",\"reason\":\"...\",\"bubbles\":[]}\n"
+            "3) ถ้าลูกค้าเคยได้เลขบัญชีโอนแล้ว ห้ามชวนเปลี่ยนเป็นเก็บปลายทาง (ให้ตามแบบโอนอย่างสุภาพ)\n"
+            "4) แต่งคำใหม่ไม่ซ้ำเดิม 2-3 บรรทัดสั้นๆ (3-Enter) ถามนำให้ลูกค้าตอบง่าย เช่น ขอเอว/รุ่นที่ชอบ\n"
+            "ตอบเป็น JSON เท่านั้น: {\"action\":\"SEND\",\"reason\":\"ok\",\"bubbles\":[\"ประโยค1\",\"ประโยค2\",\"ประโยค3\"]}"
+        )
+        try:
+            def _call_gem():
+                r = requests.post(
+                    f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={api_key}",
+                    json={"contents": [{"parts": [{"text": prompt}]}], "generationConfig": {"temperature": 0.8, "maxOutputTokens": 260}},
+                    timeout=15,
+                )
+                if r.status_code != 200:
+                    return None
+                txt = (r.json().get("candidates") or [{}])[0].get("content", {}).get("parts", [{}])[0].get("text", "")
+                m = re.search(r"\{.*\}", txt, re.S)
+                return json.loads(m.group(0)) if m else None
+
+            res = await asyncio.to_thread(_call_gem)
+            if isinstance(res, dict) and res.get("action") in ("SEND", "SKIP"):
+                b = [str(x).strip() for x in (res.get("bubbles") or []) if str(x).strip()][:3]
+                if req.mode == "promo" and promo and res["action"] == "SEND" and not any(promo in x for x in b):
+                    b = (b[:2] + [promo])[:3]
+                return {"action": res["action"], "reason": res.get("reason", "ok"), "bubbles": b}
+        except Exception:
+            pass
+
+    # Fallback warm non-identical draft if Gemini unavailable
+    hi = f"สวัสดีค่ะคุณ{cname[:18]} " if cname and len(cname) <= 24 else "สวัสดีค่ะแม่ "
+    if req.mode == "promo" and promo:
+        return {"action": "SEND", "reason": "fallback_promo", "bubbles": [f"{hi}แวะเอาโปรพิเศษมาฝากค่า 💕", "สนใจตัวไหนแคปทักหรือแจ้งเอวได้เลยนะคะ 🥰", promo]}
+    return {"action": "SEND", "reason": "fallback_followup", "bubbles": [f"{hi}รุ่นที่ดูไว้ยังชอบอยู่ไหมคะ 💕", "แจ้งเอว/สะโพกให้หนูช่วยเช็กไซส์สวยๆ ให้ได้เลยน้า 🥰"]}
+
+
 # ─── MYORDER FULL-LOOP CROSS-AUDIT (PAGE/TELEGRAM <-> MYORDER.AI) ───
 class MyOrderAuditPayload(BaseModel):
     orders: List[Dict[str, Any]] = []
