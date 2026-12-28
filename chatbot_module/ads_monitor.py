@@ -561,12 +561,12 @@ def run_ads_monitor_cycle(dry_run: bool = False) -> Dict[str, Any]:
             cur_daily_cap = int(cap_state.get("daily_cap") or 10000)
             scale_info = {"today_online_spend": round(tot_onl_sp, 2), "real_online_sales": round(real_online_sales, 2), "real_roas": real_roas, "daily_cap": cur_daily_cap}
 
-            # Rule C: Step-Scale +2,000 THB when spend >= 95% of cap, before 18:00, Real ROAS >= 3.5x, active >= 5 (msg>=2, pur>=3), max 16,000
+            # Rule C: Step-Scale +2,000 THB when spend >= 95% of cap, before 18:00, Real ROAS >= 3.8x (guarantees >20% Net Margin!), active >= 5 (msg>=2, pur>=3), max 16,000
             if (
                 bkk_hour < 18
                 and cur_daily_cap < 16000
                 and tot_onl_sp >= (cur_daily_cap * 0.95)
-                and real_roas >= 3.5
+                and real_roas >= 3.8
                 and online_msg_active >= 2
                 and online_pur_active >= 3
             ):
