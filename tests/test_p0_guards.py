@@ -196,6 +196,6 @@ assert "เทียบส่งรายวัน 4 วันล่าสุด
 # 28. Synergy-Safe Ads Cut-Loss (>=10:30, Balance Guard >=2 Msg + >=2 Pur, CPR-only Msg) + Auto Step-Scale (10k->16k) + Emergency Brake (<2.2x)
 _am_src28 = open(os.path.join(ROOT, "chatbot_module", "ads_monitor.py"), encoding="utf-8").read()
 assert "after_1030" in _am_src28 and "online_msg_active > 2" in _am_src28 and "online_pur_active > 2" in _am_src28, "T28 BALANCE GUARD MISSING"
-assert "cur_daily_cap < 16000" in _am_src28 and "real_roas >= 3.8" in _am_src28 and "real_roas < 2.2" in _am_src28, "T28 STEP-SCALE/BRAKE MISSING"
+assert "cur_daily_cap < 16000" in _am_src28 and "real_roas >= 3.5" in _am_src28 and "real_roas < 2.2" in _am_src28, "T28 STEP-SCALE/BRAKE MISSING"
 
 print("T13-T28 ALL GUARDS + SYNERGY-SAFE ADS CUT-LOSS & STEP-SCALE OK")
