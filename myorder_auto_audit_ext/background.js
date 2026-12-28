@@ -35,10 +35,10 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 const URL_ORDERS = "https://myorder.ai/order-manage/order-complete";
 const URL_WALLET = "https://myorder.ai/wallet/shipping-pending-payments";
 
-// Bandwidth-saver: sync order-complete every 15 min + wallet/shipping-pending-payments every 60 min + remote command poll every 2 min
-chrome.alarms.create("myorder_fast_sync", { periodInMinutes: 15 });
+// Bandwidth-saver: sync order-complete every 30 min + wallet/shipping-pending-payments every 60 min (EVEN IF NO MYORDER TAB IS OPEN!) + remote command poll every 3 min
+chrome.alarms.create("myorder_fast_sync", { periodInMinutes: 30 });
 chrome.alarms.create("myorder_wallet_sync", { periodInMinutes: 60 });
-chrome.alarms.create("myorder_cmd_poll", { periodInMinutes: 2 });
+chrome.alarms.create("myorder_cmd_poll", { periodInMinutes: 3 });
 
 // Instant reconnect when user reloads extension v2.9.4 (fixes 'Extension context invalidated'!)
 chrome.runtime.onInstalled.addListener(async () => {
@@ -65,10 +65,9 @@ async function backgroundSyncUrl(targetUrl, isWallet = false) {
 
 chrome.alarms.onAlarm.addListener(async (alarm) => {
   const tabs = await chrome.tabs.query({ url: ["https://*.myorder.ai/*", "https://myorder.ai/*"] });
-  if (!tabs.length) return;
 
   if (alarm.name === "myorder_fast_sync") {
-    // Non-intrusive: scrape any already-open order-complete tab (if >=50 rows visible) AND always run a silent background multi-page sync so staff work is NEVER interrupted and 10-row default NEVER misses 2-5 day old deliveries!
+    // Works EVEN WHEN ZERO MYORDER TABS ARE OPEN (uses Chrome's saved MyOrder login cookie silently in background!)
     const completeTab = tabs.find((t) => (t.url || "").includes("order-complete"));
     if (completeTab && completeTab.id) {
       chrome.tabs.sendMessage(completeTab.id, { type: "TRIGGER_SCRAPE", send_telegram: false }).catch(() => {});

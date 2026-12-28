@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "Jeans Around — MyOrder Auto-Audit Sync",
-  "version": "3.0.0",
-  "description": "Autonomous Real-Time MyOrder -> Finance OS Sync v3.0.0 (non-intrusive background tab sync for order-complete + wallet shipping fees, auto multi-page).",
+  "version": "3.1.0",
+  "description": "Autonomous Real-Time MyOrder -> Finance OS Sync v3.1.0 (works even when MyOrder tab is CLOSED! Silent background sync for order-complete every 30m + wallet fees every 60m).",
   "permissions": ["alarms", "storage", "tabs"],
   "host_permissions": [
     "https://*.myorder.ai/*",
