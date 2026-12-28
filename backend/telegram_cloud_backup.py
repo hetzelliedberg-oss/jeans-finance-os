@@ -28,6 +28,8 @@ BACKUP_TAG = "#FINANCE_DB_BACKUP"
 
 _last_backup_sig: Optional[Tuple[int, str, int]] = None
 _last_backup_msg_id: Optional[int] = None
+_last_backup_ts: float = 0.0
+_MIN_BACKUP_INTERVAL_SEC: float = 10800.0  # Hard 3-hour egress cap (~25 MB/day = <0.8 GB/mo out of 5 GB Render limit!)
 
 
 def _get_bot_token() -> str:
@@ -64,13 +66,17 @@ def _db_signature(db_file: str) -> Tuple[int, str, int]:
 
 def backup_db_to_telegram(force: bool = False) -> dict:
     """Create atomic SQLite backup, gzip it, upload silently to Telegram DM, and pin it."""
-    global _last_backup_sig, _last_backup_msg_id
+    global _last_backup_sig, _last_backup_msg_id, _last_backup_ts
 
     bot_token = _get_bot_token()
     if not bot_token:
         return {"success": False, "error": "No TELEGRAM_BOT_TOKEN"}
     if not os.path.exists(DB_PATH):
         return {"success": False, "error": "DB not found"}
+
+    now_ts = time.time()
+    if not force and _last_backup_ts > 0 and (now_ts - _last_backup_ts) < _MIN_BACKUP_INTERVAL_SEC:
+        return {"success": True, "skipped": True, "reason": "Bandwidth guard: 3h backup cooldown active"}
 
     sig = _db_signature(DB_PATH)
     if not force and _last_backup_sig == sig:
@@ -156,6 +162,7 @@ def backup_db_to_telegram(force: bool = False) -> dict:
 
         _last_backup_sig = sig
         _last_backup_msg_id = new_msg_id
+        _last_backup_ts = time.time()
         print(f"[TG Cloud Backup] ✅ Saved snapshot ({ts}, ord={sig[0]}, tg_sess={sig[2]})", flush=True)
         return {"success": True, "message_id": new_msg_id, "sig": sig}
     except Exception as e:

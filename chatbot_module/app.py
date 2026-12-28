@@ -2684,7 +2684,7 @@ async def api_myorder_audit(req: MyOrderAuditPayload):
             # Persist freshly synced MyOrder rows to Telegram Cloud DB Backup (throttled 15m) so Render restarts NEVER wipe synced MyOrder rows!
             try:
                 _now_t = time.time()
-                if _now_t - float(globals().get("_LAST_MO_CLOUD_BKP_TS", 0.0)) >= 120:
+                if _now_t - float(globals().get("_LAST_MO_CLOUD_BKP_TS", 0.0)) >= 10800:
                     globals()["_LAST_MO_CLOUD_BKP_TS"] = _now_t
                     import sys as _sys
                     _be = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "backend")
