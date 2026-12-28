@@ -59,7 +59,7 @@ def _fb_err(resp) -> str:
         return f"HTTP {getattr(resp, 'status_code', '?')}"
 
 
-# Owner-approved exact 9 campaigns to run at 07:00 BKK daily (ALL other campaigns MUST stay PAUSED)
+# Owner-approved exact 11 campaigns to run at 07:00 BKK daily (9 existing + 2 new 29-12-69; ALL other campaigns MUST stay PAUSED)
 DAILY_0700_WHITELIST_IDS = [
     "120252634779800040",  # ยอดขาย ซื้อ หมุน โพส 18-12-2026 A
     "120252738946670040",  # ยอดขาย ซื้อ หมุน โพส 25-12-69 A
@@ -70,6 +70,8 @@ DAILY_0700_WHITELIST_IDS = [
     "120252650128640040",  # ยอดขาย ทัก หมุน โพส 19-12-2026 A
     "120252100997300040",  # ยอดขาย ทัก หมุน โพส (ปัง)
     "120252613629370040",  # ยอดขาย ทัก หมุน โพส 17-12-69 B
+    "120252792279250040",  # ยอดขาย ทัก หมุน โพส 29-12-69 (NEW)
+    "120252792226530040",  # ยอดขาย ซื้อ หมุน โพส 29-12-69 (NEW)
 ]
 
 
