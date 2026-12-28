@@ -287,10 +287,12 @@ def check_and_run_autonomous_schedules() -> Dict[str, Any]:
             if _send_owner_tg(brief):
                 actions.append(f"cfo_brief:{code}")
 
-    # 1b. Separated Red-Flag Cards (09:30 & 16:30 BKK) -> Owner DM ONLY (never profit to Office!)
+    # 1b. Separated Red-Flag Cards 4x/day (09:30 / 13:00 / 16:30 / 20:30 BKK) -> Owner DM ONLY (with Admin Blame!)
     rf_slots = [
         ("0930", now.hour == 9 and 30 <= now.minute < 45),
+        ("1300", now.hour == 13 and now.minute < 15),
         ("1630", now.hour == 16 and 30 <= now.minute < 45),
+        ("2030", now.hour == 20 and 30 <= now.minute < 45),
     ]
     for rcode, rdue in rf_slots:
         rkey = f"rf_cards_{td}_{rcode}"
@@ -306,16 +308,21 @@ def check_and_run_autonomous_schedules() -> Dict[str, Any]:
                 ob = om.get("buckets") or {}
                 af = run_audit_factory(d14, td)
                 ac = af.get("counts") or {}
+                ab = af.get("buckets") or {}
                 c1 = [
-                    f"🚨 <b>[RED FLAG แยกหมวด — ส่งซ้ำ/ยอดแปลก/สลับจ่าย {td} {now.strftime('%H:%M')}]</b>",
-                    f"• 👯 ส่งซ้ำวันเดียวกัน: <b>{oc.get('double_ship_same_day',0)}</b> | ส่งซ้ำข้ามวัน (+1..3วัน): <b>{oc.get('double_ship_next_day',0)}</b>",
-                    f"• 💸 COD 1–499฿: <b>{oc.get('weird_cod_low',0)}</b> | โอน 0–50฿ นอกสาขา: <b>{oc.get('weird_wb_suspicious',0)}</b> | สลับโอน↔COD: <b>{ac.get('payment_swaps',0)}</b>",
+                    f"🚨 <b>[RED FLAG แยกหมวด — ส่งซ้ำ/ยอดแปลก/สลับจ่าย/ตัวคนผิด {td} {now.strftime('%H:%M')}]</b>",
+                    f"• 👯 ส่งซ้ำวันเดียว: <b>{oc.get('double_ship_same_day',0)}</b> | ส่งซ้ำข้ามวัน (+1..3วัน): <b>{oc.get('double_ship_next_day',0)}</b>",
+                    f"• 💸 COD 1–499฿: <b>{oc.get('weird_cod_low',0)}</b> | โอน 0–50฿ นอกสาขา/ไร้ประวัติ: <b>{oc.get('weird_wb_suspicious',0)}</b> | สลับโอน↔COD: <b>{ac.get('payment_swaps',0)}</b>",
                     f"• 🖨️ พิมพ์ค้าง >48ชม.: <b>{ac.get('stuck_printed',0)}</b> | TG ไม่ลง MO: <b>{ac.get('paid_not_shipped',0)+ac.get('cod_not_shipped',0)}</b> | ไร้ชื่อ/เบอร์: <b>{oc.get('bad_phone_or_blank',0)}</b>",
                 ]
                 for x in (ob.get("double_ship_same_day") or [])[:4]:
                     c1.append(f"  ↳ ซ้ำวันเดียว: {x.get('order_date')} {x.get('customer_name')} {x.get('phone')} ({','.join(x.get('trackings') or [])})")
                 for x in (ob.get("double_ship_next_day") or [])[:4]:
                     c1.append(f"  ↳ ซ้ำข้ามวัน: {x.get('date1')}→{x.get('order_date')} {x.get('customer_name')} {x.get('phone')} ฿{x.get('amount')}")
+                for x in (ab.get("payment_swaps") or [])[:4]:
+                    c1.append(f"  ↳ สลับจ่าย [{x.get('admin','?')}]: {x.get('order_date')} {x.get('customer_name')} ฿{x.get('amount')} ({x.get('swap_type')})")
+                for x in (ob.get("weird_wb_suspicious") or [])[:4]:
+                    c1.append(f"  ↳ โอน 1฿ ไร้ประวัติ: {x.get('order_date')} {x.get('customer_name')} {x.get('phone')} ({x.get('tracking_no')})")
                 if _send_owner_tg("\n".join(c1)):
                     actions.append(f"rf_cards:{rcode}")
             except Exception:

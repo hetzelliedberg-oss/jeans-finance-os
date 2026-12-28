@@ -186,4 +186,6 @@ assert "find_latest_parcel_for_customer" in _app_src and "find_latest_parcel_for
 # 25. Group 2 Next-Day Duplicate (+1..3d) + 09:30/16:30 Separated Owner-Only Red-Flag Cards wired
 _om_src = open(os.path.join(ROOT, "chatbot_module", "omni_red_flag_brain.py"), encoding="utf-8").read()
 assert "double_ship_next_day" in _om_src and "rf_cards_" in _cfo_src, "T25 GROUP-2 NEXT-DAY DUP OR SEPARATED RF CARDS MISSING"
-print("T13-T25 ALL GUARDS + GROUP-2 NEXT-DAY DUP + SEPARATED OWNER RED-FLAG CARDS OK")
+# 26. 4x/day kkcaround_bot Red-Flag Cards (09:30/13:00/16:30/20:30) with Admin-Blame & 1B Suspect Watch
+assert '"1300"' in _cfo_src and '"2030"' in _cfo_src and "โอน 1฿ ไร้ประวัติ" in _cfo_src, "T26 4X/DAY RED-FLAG CARDS MISSING"
+print("T13-T26 ALL GUARDS + 4X/DAY KKCAROUND_BOT RED-FLAG CARDS + ADMIN-BLAME OK")
