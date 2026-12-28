@@ -32,18 +32,41 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   }
 });
 
-// Bandwidth-saver: sync every 15 min on active MyOrder tab + remote command poll every 2 min (-75% egress)
+// Bandwidth-saver: sync every 15 min on BOTH order-complete & order-success + remote command poll every 2 min
 chrome.alarms.create("myorder_fast_sync", { periodInMinutes: 15 });
 chrome.alarms.create("myorder_cmd_poll", { periodInMinutes: 2 });
+
+async function backgroundSyncUrl(targetUrl) {
+  try {
+    const tmpTab = await chrome.tabs.create({ url: targetUrl, active: false });
+    if (!tmpTab || !tmpTab.id) return;
+    const tid = tmpTab.id;
+    setTimeout(() => {
+      chrome.tabs.sendMessage(tid, { type: "TRIGGER_SCRAPE", send_telegram: false }).catch(() => {});
+    }, 6500);
+    setTimeout(() => {
+      chrome.tabs.remove(tid).catch(() => {});
+    }, 12500);
+  } catch (e) {}
+}
 
 chrome.alarms.onAlarm.addListener(async (alarm) => {
   const tabs = await chrome.tabs.query({ url: ["https://*.myorder.ai/*", "https://myorder.ai/*"] });
   if (!tabs.length) return;
 
   if (alarm.name === "myorder_fast_sync") {
+    let hasComplete = false;
+    let hasSuccess = false;
     for (const tab of tabs) {
+      const u = tab.url || "";
+      if (u.includes("order-complete")) hasComplete = true;
+      if (u.includes("order-success")) hasSuccess = true;
       if (tab.id) chrome.tabs.sendMessage(tab.id, { type: "TRIGGER_SCRAPE", send_telegram: false }).catch(() => {});
     }
+    // Critical fix: MyOrder moves delivered/COD-paid parcels out of order-complete into order-success!
+    // Auto-sync the missing page silently in an inactive background tab so Finance OS NEVER shows stale 'ค้างสาขาปลายทาง'.
+    if (!hasSuccess) backgroundSyncUrl("https://myorder.ai/order-manage/order-success");
+    if (!hasComplete) backgroundSyncUrl("https://myorder.ai/order-manage/order-complete");
     return;
   }
   if (alarm.name === "myorder_cmd_poll") {
@@ -57,6 +80,8 @@ chrome.alarms.onAlarm.addListener(async (alarm) => {
           max_pages: d.command.max_pages || 10,
           send_telegram: Boolean(d.command.send_telegram),
         }).catch(() => {});
+        const hasSuccess = tabs.some((t) => (t.url || "").includes("order-success"));
+        if (!hasSuccess) backgroundSyncUrl("https://myorder.ai/order-manage/order-success");
       }
     } catch (e) {}
   }
