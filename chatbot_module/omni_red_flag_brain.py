@@ -304,6 +304,46 @@ def scan_omni_red_flags(
                 })
 
         double_ship_same_day.sort(key=lambda x: x["order_date"], reverse=True)
+
+        # 6. Next-Day (+1..+3d) Same-Amount Duplicate where TG has <= 1 order across that span (Group 2)
+        double_ship_next_day: List[Dict[str, Any]] = []
+        by_ph_all: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
+        for r in mo_rows:
+            trk = str(r.get("tracking_no") or "").strip().upper()
+            ps = str(r.get("parcel_status") or "")
+            amt = int(r.get("amount") or 0)
+            ph = norm_phone(r.get("phone"))
+            if trk and "ยกเลิก" not in ps and amt >= 500 and len(ph) == 10 and not is_branch_recipient(r.get("customer_name"), r.get("phone")):
+                by_ph_all[ph].append(r)
+        for ph, rlist in by_ph_all.items():
+            uniq = {str(x["tracking_no"]).upper(): x for x in rlist}
+            srows = sorted(uniq.values(), key=lambda x: str(x.get("order_date") or ""))
+            for i in range(len(srows)):
+                d1 = _parse_dt(srows[i].get("order_date") or "")
+                a1 = int(srows[i].get("amount") or 0)
+                if not d1:
+                    continue
+                for j in range(i + 1, len(srows)):
+                    d2 = _parse_dt(srows[j].get("order_date") or "")
+                    a2 = int(srows[j].get("amount") or 0)
+                    if not d2:
+                        continue
+                    gap = (d2 - d1).days
+                    if 1 <= gap <= 3 and a1 == a2:
+                        near = _near_tg(ph, norm_name(srows[j].get("customer_name")), str(srows[j].get("order_date") or ""), win_days=gap + 1)
+                        if len(near) <= 1:
+                            double_ship_next_day.append({
+                                "order_date": str(srows[j].get("order_date") or "")[:10],
+                                "date1": str(srows[i].get("order_date") or "")[:10],
+                                "gap_days": gap,
+                                "customer_name": srows[j].get("customer_name") or "",
+                                "phone": ph,
+                                "amount": a1,
+                                "trackings": [srows[i]["tracking_no"], srows[j]["tracking_no"]],
+                                "reason": f"ส่งซ้ำข้ามวัน (+{gap}วัน) ยอดเท่ากัน ฿{a1:,} แต่ TG มี {len(near)} บิล ({srows[i]['tracking_no']} → {srows[j]['tracking_no']})",
+                            })
+                            break
+        double_ship_next_day.sort(key=lambda x: x["order_date"], reverse=True)
         return {
             "ok": True,
             "date_from": date_from,
@@ -312,12 +352,14 @@ def scan_omni_red_flags(
                 "weird_cod_low": len(weird_cod_low),
                 "weird_wb_suspicious": len(weird_wb_suspicious),
                 "double_ship_same_day": len(double_ship_same_day),
+                "double_ship_next_day": len(double_ship_next_day),
                 "bad_phone_or_blank": len(bad_phone_or_blank),
                 "offbook_myorder_no_tg": len(offbook_myorder_no_tg),
                 "total_omni_flags": (
                     len(weird_cod_low)
                     + len(weird_wb_suspicious)
                     + len(double_ship_same_day)
+                    + len(double_ship_next_day)
                     + len(bad_phone_or_blank)
                     + len(offbook_myorder_no_tg)
                 ),
@@ -326,6 +368,7 @@ def scan_omni_red_flags(
                 "weird_cod_low": weird_cod_low,
                 "weird_wb_suspicious": weird_wb_suspicious,
                 "double_ship_same_day": double_ship_same_day,
+                "double_ship_next_day": double_ship_next_day,
                 "bad_phone_or_blank": bad_phone_or_blank,
                 "offbook_myorder_no_tg": offbook_myorder_no_tg,
             },

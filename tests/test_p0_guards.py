@@ -183,4 +183,7 @@ for _stale_p in ("โปรหน้าร้าน 10%-20%", "เซตเส�
 assert "Transfer-First Varied Follow-up" in _b3_src and "ห้ามชวนเปลี่ยนเป็นเก็บปลายทาง (COD) เด็ดขาด" in _b3_src, "T24 TRANSFER-FIRST FOLLOWUP MISSING"
 assert "COD-Fallback Rescue" not in _b3_src, "T24 OLD COD-FALLBACK MUST BE REMOVED"
 assert "find_latest_parcel_for_customer" in _app_src and "find_latest_parcel_for_customer" in _ma_src, "T24 AUTO-TRACKING ASSIST MISSING"
-print("T13-T24 ALL GUARDS + ZERO-404 FAST AI SOLO-CLOSER + TRANSFER-FIRST FOLLOWUP + AUTO-TRACKING OK")
+# 25. Group 2 Next-Day Duplicate (+1..3d) + 09:30/16:30 Separated Owner-Only Red-Flag Cards wired
+_om_src = open(os.path.join(ROOT, "chatbot_module", "omni_red_flag_brain.py"), encoding="utf-8").read()
+assert "double_ship_next_day" in _om_src and "rf_cards_" in _cfo_src, "T25 GROUP-2 NEXT-DAY DUP OR SEPARATED RF CARDS MISSING"
+print("T13-T25 ALL GUARDS + GROUP-2 NEXT-DAY DUP + SEPARATED OWNER RED-FLAG CARDS OK")
