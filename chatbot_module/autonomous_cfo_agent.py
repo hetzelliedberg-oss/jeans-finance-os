@@ -332,6 +332,10 @@ def check_and_run_autonomous_schedules() -> Dict[str, Any]:
                     c1.append(f"  ↳ สลับจ่าย [{x.get('admin','?')}]: {x.get('order_date')} {x.get('customer_name')} ฿{x.get('amount')} ({x.get('swap_type')})")
                 for x in (ob.get("weird_wb_suspicious") or [])[:4]:
                     c1.append(f"  ↳ โอน 1฿ ไร้ประวัติ: {x.get('order_date')} {x.get('customer_name')} {x.get('phone')} ({x.get('tracking_no')})")
+                for x in (ob.get("offbook_myorder_no_tg") or [])[:4]:
+                    c1.append(f"  ↳ 🕳️ ส่ง MO นอก TG: {x.get('order_date')} {x.get('customer_name')} {x.get('phone')} ฿{int(x.get('amount') or 0):,} ({x.get('tracking_no')})")
+                for x in (ob.get("bad_phone_or_blank") or [])[:3]:
+                    c1.append(f"  ↳ 📞 ไร้ชื่อ/เบอร์ผิด: {x.get('order_date')} {x.get('customer_name')} ฿{int(x.get('amount') or 0):,} ({x.get('tracking_no')})")
                 if _send_owner_tg("\n".join(c1)):
                     actions.append(f"rf_cards:{rcode}")
 
