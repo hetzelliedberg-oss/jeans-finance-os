@@ -383,12 +383,27 @@
     }
   }
 
+  function discoverSidebarUrls() {
+    try {
+      const links = Array.from(document.querySelectorAll("a[href]"));
+      const upd = {};
+      for (const a of links) {
+        const txt = (a.innerText || a.textContent || "").trim();
+        if (txt.includes("คำสั่งซื้อสำเร็จ") && a.href) upd.myorder_success_url = a.href;
+        if (txt.includes("คำสั่งซื้อรอจัดส่ง") && a.href) upd.myorder_complete_url = a.href;
+      }
+      if (Object.keys(upd).length && chrome.storage && chrome.storage.local) {
+        chrome.storage.local.set(upd);
+      }
+    } catch (e) {}
+  }
+
   chrome.runtime.onMessage.addListener((msg) => {
-    if (msg && msg.type === "TRIGGER_SCRAPE") syncNow(false, Boolean(msg.send_telegram));
+    if (msg && msg.type === "TRIGGER_SCRAPE") syncNow(true, Boolean(msg.send_telegram));
     if (msg && msg.type === "DIRECT_SWEEP") autoSweepPages(msg.max_pages || 3, Boolean(msg.send_telegram));
   });
 
   ensureBadge();
-  setTimeout(() => syncNow(false, false), 1000);
-  setInterval(() => syncNow(false, false), 12000);
+  setTimeout(() => { discoverSidebarUrls(); syncNow(true, false); }, 1500);
+  setInterval(() => { discoverSidebarUrls(); syncNow(false, false); }, 12000);
 })();

@@ -160,7 +160,7 @@ assert "AUTONOMOUS CFO & AUDIT BRIEF" in _brief_txt and "Omni-Red-Flag Scoreboar
 assert "check_and_run_autonomous_schedules" in _app_src and "myorder_pending_command" in _app_src, "T22 SCHEDULER/CMD HOOK MISSING"
 _ext_bg = open(os.path.join(ROOT, "myorder_auto_audit_ext", "background.js"), encoding="utf-8").read()
 _ext_mf = open(os.path.join(ROOT, "myorder_auto_audit_ext", "manifest.json"), encoding="utf-8").read()
-assert "jeans-finance-os-v3.onrender.com" in _ext_bg and '"2.8.0"' in _ext_mf, "T22 EXT V2.8 V3 URL LOCK FAIL"
+assert "jeans-finance-os-v3.onrender.com" in _ext_bg and '"2.9.' in _ext_mf, "T22 EXT V2.9 V3 URL LOCK FAIL"
 # 23. Strict Owner-Only Privacy Lock (ZERO profit/sales/ads/3way/self-upgrade sent to Office Lopburi -5519732256!) + Thailand Post Cloud Tracker
 _cfo_src = open(os.path.join(ROOT, "chatbot_module", "autonomous_cfo_agent.py"), encoding="utf-8").read()
 _s3_src = open(os.path.join(ROOT, "chatbot_module", "stock_3way_audit.py"), encoding="utf-8").read()

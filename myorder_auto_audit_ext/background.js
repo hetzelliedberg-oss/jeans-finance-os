@@ -36,12 +36,20 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 chrome.alarms.create("myorder_fast_sync", { periodInMinutes: 15 });
 chrome.alarms.create("myorder_cmd_poll", { periodInMinutes: 2 });
 
-// Instant dual-sync the moment user reloads extension v2.9.0 (zero wait!)
-chrome.runtime.onInstalled.addListener(() => {
-  backgroundSyncUrl("https://myorder.ai/order-manage/order-success");
+// Instant reconnect + dual-sync when user reloads extension v2.9.1 (fixes 'Extension context invalidated'!)
+chrome.runtime.onInstalled.addListener(async () => {
+  const tabs = await chrome.tabs.query({ url: ["https://*.myorder.ai/*", "https://myorder.ai/*"] });
+  for (const tab of tabs) {
+    if (tab.id) chrome.tabs.reload(tab.id).catch(() => {});
+  }
+  const st = await chrome.storage.local.get(["myorder_success_url"]);
+  if (st && st.myorder_success_url) {
+    setTimeout(() => backgroundSyncUrl(st.myorder_success_url), 4000);
+  }
 });
 
 async function backgroundSyncUrl(targetUrl) {
+  if (!targetUrl) return;
   try {
     const tmpTab = await chrome.tabs.create({ url: targetUrl, active: false });
     if (!tmpTab || !tmpTab.id) return;
@@ -58,20 +66,21 @@ async function backgroundSyncUrl(targetUrl) {
 chrome.alarms.onAlarm.addListener(async (alarm) => {
   const tabs = await chrome.tabs.query({ url: ["https://*.myorder.ai/*", "https://myorder.ai/*"] });
   if (!tabs.length) return;
+  const st = await chrome.storage.local.get(["myorder_success_url", "myorder_complete_url"]);
+  const successUrl = (st && st.myorder_success_url) || "https://myorder.ai/order-manage/order-success";
+  const completeUrl = (st && st.myorder_complete_url) || "https://myorder.ai/order-manage/order-complete";
 
   if (alarm.name === "myorder_fast_sync") {
     let hasComplete = false;
     let hasSuccess = false;
     for (const tab of tabs) {
       const u = tab.url || "";
-      if (u.includes("order-complete")) hasComplete = true;
-      if (u.includes("order-success")) hasSuccess = true;
+      if (u.includes(completeUrl.split("/").pop())) hasComplete = true;
+      if (u.includes(successUrl.split("/").pop())) hasSuccess = true;
       if (tab.id) chrome.tabs.sendMessage(tab.id, { type: "TRIGGER_SCRAPE", send_telegram: false }).catch(() => {});
     }
-    // Critical fix: MyOrder moves delivered/COD-paid parcels out of order-complete into order-success!
-    // Auto-sync the missing page silently in an inactive background tab so Finance OS NEVER shows stale 'ค้างสาขาปลายทาง'.
-    if (!hasSuccess) backgroundSyncUrl("https://myorder.ai/order-manage/order-success");
-    if (!hasComplete) backgroundSyncUrl("https://myorder.ai/order-manage/order-complete");
+    if (!hasSuccess) backgroundSyncUrl(successUrl);
+    if (!hasComplete) backgroundSyncUrl(completeUrl);
     return;
   }
   if (alarm.name === "myorder_cmd_poll") {
@@ -85,8 +94,8 @@ chrome.alarms.onAlarm.addListener(async (alarm) => {
           max_pages: d.command.max_pages || 10,
           send_telegram: Boolean(d.command.send_telegram),
         }).catch(() => {});
-        const hasSuccess = tabs.some((t) => (t.url || "").includes("order-success"));
-        if (!hasSuccess) backgroundSyncUrl("https://myorder.ai/order-manage/order-success");
+        const hasSuccess = tabs.some((t) => (t.url || "").includes(successUrl.split("/").pop()));
+        if (!hasSuccess) backgroundSyncUrl(successUrl);
       }
     } catch (e) {}
   }
