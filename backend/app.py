@@ -551,13 +551,17 @@ def get_orders_list(
     cur.execute(query, params + [limit, offset])
     order_rows = cur.fetchall()
 
-    orders_list = []
-    for r in order_rows:
-        o_dict = dict(r)
-        # Fetch items
-        cur.execute("SELECT * FROM order_items WHERE order_id = ?", (r["id"],))
-        o_dict["items"] = [dict(it) for it in cur.fetchall()]
-        orders_list.append(o_dict)
+    orders_list = [dict(r) for r in order_rows]
+    if orders_list:
+        oid_list = [o["id"] for o in orders_list]
+        placeholders = ",".join("?" for _ in oid_list)
+        cur.execute(f"SELECT * FROM order_items WHERE order_id IN ({placeholders})", oid_list)
+        items_by_oid = {}
+        for it in cur.fetchall():
+            it_d = dict(it)
+            items_by_oid.setdefault(it_d["order_id"], []).append(it_d)
+        for o in orders_list:
+            o["items"] = items_by_oid.get(o["id"], [])
 
     mo_summary = _enrich_orders_with_myorder(conn, orders_list)
     omni_flags = {"counts": {}, "highlights": []}

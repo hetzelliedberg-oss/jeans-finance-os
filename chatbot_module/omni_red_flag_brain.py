@@ -12,9 +12,15 @@ from __future__ import annotations
 
 import re
 import sqlite3
+import time
 from collections import defaultdict
 from datetime import datetime
 from typing import Any, Dict, List, Optional, Tuple
+
+_PRIOR_CACHE: Dict[Tuple[str, int, int], Tuple[float, set, set]] = {}
+_SCAN_CACHE: Dict[Tuple[str, str, str, int, int], Tuple[float, Dict[str, Any]]] = {}
+_PRIOR_TTL_SEC = 300.0
+_SCAN_TTL_SEC = 60.0
 
 BRANCH_KEYWORDS = (
     "แพนด้า", "บีม", "เซฟ", "กีฟ", "ขอนแก่น", "โคราช", "อุดร", "หน้าร้าน", "สาขา",
@@ -105,6 +111,16 @@ def scan_omni_red_flags(
         if "myorder_sync" not in tbls:
             return {"ok": True, "counts": {}, "buckets": {}}
 
+        now_ts = time.time()
+        mo_cnt = conn.execute("SELECT COUNT(*) FROM myorder_sync").fetchone()[0]
+        ord_cnt = conn.execute("SELECT COUNT(*) FROM orders").fetchone()[0] if "orders" in tbls else 0
+        can_cache = bool(db_path and db_path != ":memory:") or (mo_cnt > 100)
+        scan_key = (db_path or "shared", date_from, date_to, mo_cnt, ord_cnt)
+        if can_cache:
+            hit = _SCAN_CACHE.get(scan_key)
+            if hit and (now_ts - hit[0]) < _SCAN_TTL_SEC:
+                return hit[1]
+
         mo_rows = [
             dict(r)
             for r in conn.execute(
@@ -114,27 +130,36 @@ def scan_omni_red_flags(
             ).fetchall()
         ]
 
-        # Build historical customer index (>=500฿) across BOTH myorder_sync AND orders for 1฿ exchange verification
-        prior_phones = set()
-        prior_names = set()
-        for r in conn.execute("SELECT phone, customer_name FROM myorder_sync WHERE amount >= 500").fetchall():
-            p = norm_phone(r[0])
-            n = norm_name(r[1])
-            if len(p) >= 9:
-                prior_phones.add(p)
-            if len(n) >= 4:
-                prior_names.add(n)
-        if "orders" in tbls:
-            for r in conn.execute(
-                "SELECT phone, customer_name, raw_text FROM orders WHERE status != 'cancelled' AND total_sales >= 500"
-            ).fetchall():
-                d_tmp = {"phone": r[0], "customer_name": r[1], "raw_text": r[2]}
-                p = _extract_tg_phone(d_tmp)
-                n = _extract_tg_name(d_tmp)
+        # Build historical customer index (>=500฿) across BOTH myorder_sync AND orders (5-min TTL cache!)
+        prior_key = (db_path or "shared", mo_cnt, ord_cnt)
+        p_hit = _PRIOR_CACHE.get(prior_key) if can_cache else None
+        if p_hit and (now_ts - p_hit[0]) < _PRIOR_TTL_SEC:
+            prior_phones, prior_names = p_hit[1], p_hit[2]
+        else:
+            prior_phones = set()
+            prior_names = set()
+            for r in conn.execute("SELECT phone, customer_name FROM myorder_sync WHERE amount >= 500").fetchall():
+                p = norm_phone(r[0])
+                n = norm_name(r[1])
                 if len(p) >= 9:
                     prior_phones.add(p)
                 if len(n) >= 4:
                     prior_names.add(n)
+            if "orders" in tbls:
+                for r in conn.execute(
+                    "SELECT phone, customer_name, raw_text FROM orders WHERE status != 'cancelled' AND total_sales >= 500"
+                ).fetchall():
+                    d_tmp = {"phone": r[0], "customer_name": r[1], "raw_text": r[2]}
+                    p = _extract_tg_phone(d_tmp)
+                    n = _extract_tg_name(d_tmp)
+                    if len(p) >= 9:
+                        prior_phones.add(p)
+                    if len(n) >= 4:
+                        prior_names.add(n)
+            if can_cache:
+                if len(_PRIOR_CACHE) > 8:
+                    _PRIOR_CACHE.clear()
+                _PRIOR_CACHE[prior_key] = (now_ts, prior_phones, prior_names)
 
         # Load TG orders around range (±10 days) for cross-checking splits, double-ships, and off-book shipments
         tg_by_ph: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
@@ -344,7 +369,7 @@ def scan_omni_red_flags(
                             })
                             break
         double_ship_next_day.sort(key=lambda x: x["order_date"], reverse=True)
-        return {
+        result = {
             "ok": True,
             "date_from": date_from,
             "date_to": date_to,
@@ -373,6 +398,11 @@ def scan_omni_red_flags(
                 "offbook_myorder_no_tg": offbook_myorder_no_tg,
             },
         }
+        if can_cache:
+            if len(_SCAN_CACHE) > 40:
+                _SCAN_CACHE.clear()
+            _SCAN_CACHE[scan_key] = (now_ts, result)
+        return result
     finally:
         if own_conn and conn is not None:
             conn.close()
