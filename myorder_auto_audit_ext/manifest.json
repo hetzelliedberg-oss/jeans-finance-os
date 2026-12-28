@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "Jeans Around — MyOrder Auto-Audit Sync",
-  "version": "2.9.3",
-  "description": "Autonomous Real-Time MyOrder Auto-Audit Sync v2.9.3 (auto-syncs order-complete + order-success + Wallet shipping/COD fees).",
+  "version": "2.9.4",
+  "description": "Autonomous Real-Time MyOrder Auto-Audit Sync v2.9.4 (exact URLs: order-complete every 15m + wallet/shipping-pending-payments every 60m).",
   "permissions": ["alarms", "storage", "tabs"],
   "host_permissions": [
     "https://*.myorder.ai/*",

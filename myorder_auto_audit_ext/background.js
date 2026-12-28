@@ -32,70 +32,56 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   }
 });
 
-// Bandwidth-saver: sync every 15 min on BOTH order-complete & order-success + Wallet shipping/COD fees every 60 min + remote command poll every 2 min
+const URL_ORDERS = "https://myorder.ai/order-manage/order-complete";
+const URL_WALLET = "https://myorder.ai/wallet/shipping-pending-payments";
+
+// Bandwidth-saver: sync order-complete every 15 min + wallet/shipping-pending-payments every 60 min + remote command poll every 2 min
 chrome.alarms.create("myorder_fast_sync", { periodInMinutes: 15 });
 chrome.alarms.create("myorder_wallet_sync", { periodInMinutes: 60 });
 chrome.alarms.create("myorder_cmd_poll", { periodInMinutes: 2 });
 
-// Instant reconnect + dual-sync when user reloads extension v2.9.1 (fixes 'Extension context invalidated'!)
+// Instant reconnect when user reloads extension v2.9.4 (fixes 'Extension context invalidated'!)
 chrome.runtime.onInstalled.addListener(async () => {
   const tabs = await chrome.tabs.query({ url: ["https://*.myorder.ai/*", "https://myorder.ai/*"] });
   for (const tab of tabs) {
     if (tab.id) chrome.tabs.reload(tab.id).catch(() => {});
   }
-  const st = await chrome.storage.local.get(["myorder_success_url"]);
-  if (st && st.myorder_success_url) {
-    setTimeout(() => backgroundSyncUrl(st.myorder_success_url), 4000);
-  }
 });
 
-async function backgroundSyncUrl(targetUrl) {
+async function backgroundSyncUrl(targetUrl, isWallet = false) {
   if (!targetUrl) return;
   try {
     const tmpTab = await chrome.tabs.create({ url: targetUrl, active: false });
     if (!tmpTab || !tmpTab.id) return;
     const tid = tmpTab.id;
     setTimeout(() => {
-      chrome.tabs.sendMessage(tid, { type: "DIRECT_SWEEP", max_pages: 15, send_telegram: false }).catch(() => {});
+      chrome.tabs.sendMessage(tid, isWallet ? { type: "TRIGGER_SCRAPE", send_telegram: false } : { type: "DIRECT_SWEEP", max_pages: 15, send_telegram: false }).catch(() => {});
     }, 6000);
     setTimeout(() => {
       chrome.tabs.remove(tid).catch(() => {});
-    }, 32000);
+    }, isWallet ? 15000 : 32000);
   } catch (e) {}
 }
 
 chrome.alarms.onAlarm.addListener(async (alarm) => {
   const tabs = await chrome.tabs.query({ url: ["https://*.myorder.ai/*", "https://myorder.ai/*"] });
   if (!tabs.length) return;
-  const st = await chrome.storage.local.get(["myorder_success_url", "myorder_complete_url"]);
-  const successUrl = (st && st.myorder_success_url) || "https://myorder.ai/order-manage/order-success";
-  const completeUrl = (st && st.myorder_complete_url) || "https://myorder.ai/order-manage/order-complete";
 
   if (alarm.name === "myorder_fast_sync") {
-    let hasComplete = false;
-    let hasSuccess = false;
-    for (const tab of tabs) {
-      const u = tab.url || "";
-      if (u.includes(completeUrl.split("/").pop())) hasComplete = true;
-      if (u.includes(successUrl.split("/").pop())) hasSuccess = true;
-      if (tab.id) chrome.tabs.sendMessage(tab.id, { type: "TRIGGER_SCRAPE", send_telegram: false }).catch(() => {});
+    const completeTab = tabs.find((t) => (t.url || "").includes("order-complete"));
+    if (completeTab && completeTab.id) {
+      chrome.tabs.sendMessage(completeTab.id, { type: "TRIGGER_SCRAPE", send_telegram: false }).catch(() => {});
+    } else {
+      backgroundSyncUrl(URL_ORDERS, false);
     }
-    if (!hasSuccess) backgroundSyncUrl(successUrl);
-    if (!hasComplete) backgroundSyncUrl(completeUrl);
     return;
   }
   if (alarm.name === "myorder_wallet_sync") {
-    const stW = await chrome.storage.local.get(["myorder_wallet_url"]);
-    const walletUrl = (stW && stW.myorder_wallet_url) || "https://myorder.ai/wallet";
-    const hasWallet = tabs.some((t) => (t.url || "").toLowerCase().includes("/wallet"));
-    if (hasWallet) {
-      for (const tab of tabs) {
-        if ((tab.url || "").toLowerCase().includes("/wallet") && tab.id) {
-          chrome.tabs.sendMessage(tab.id, { type: "TRIGGER_SCRAPE", send_telegram: false }).catch(() => {});
-        }
-      }
+    const walletTab = tabs.find((t) => (t.url || "").includes("shipping-pending-payments"));
+    if (walletTab && walletTab.id) {
+      chrome.tabs.sendMessage(walletTab.id, { type: "TRIGGER_SCRAPE", send_telegram: false }).catch(() => {});
     } else {
-      backgroundSyncUrl(walletUrl);
+      backgroundSyncUrl(URL_WALLET, true);
     }
     return;
   }
@@ -104,14 +90,17 @@ chrome.alarms.onAlarm.addListener(async (alarm) => {
       const r = await fetch(`${GMA9_BASE}/api/myorder-command`);
       if (!r.ok) return;
       const d = await r.json();
-      if (d && d.command && d.command.cmd && tabs[0] && tabs[0].id) {
-        chrome.tabs.sendMessage(tabs[0].id, {
-          type: "DIRECT_SWEEP",
-          max_pages: d.command.max_pages || 10,
-          send_telegram: Boolean(d.command.send_telegram),
-        }).catch(() => {});
-        const hasSuccess = tabs.some((t) => (t.url || "").includes(successUrl.split("/").pop()));
-        if (!hasSuccess) backgroundSyncUrl(successUrl);
+      if (d && d.command && d.command.cmd) {
+        const completeTab = tabs.find((t) => (t.url || "").includes("order-complete"));
+        if (completeTab && completeTab.id) {
+          chrome.tabs.sendMessage(completeTab.id, {
+            type: "DIRECT_SWEEP",
+            max_pages: d.command.max_pages || 10,
+            send_telegram: Boolean(d.command.send_telegram),
+          }).catch(() => {});
+        } else {
+          backgroundSyncUrl(URL_ORDERS, false);
+        }
       }
     } catch (e) {}
   }
