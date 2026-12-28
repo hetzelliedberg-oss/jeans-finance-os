@@ -55,11 +55,11 @@ async function backgroundSyncUrl(targetUrl) {
     if (!tmpTab || !tmpTab.id) return;
     const tid = tmpTab.id;
     setTimeout(() => {
-      chrome.tabs.sendMessage(tid, { type: "TRIGGER_SCRAPE", send_telegram: false }).catch(() => {});
-    }, 6500);
+      chrome.tabs.sendMessage(tid, { type: "DIRECT_SWEEP", max_pages: 15, send_telegram: false }).catch(() => {});
+    }, 6000);
     setTimeout(() => {
       chrome.tabs.remove(tid).catch(() => {});
-    }, 12500);
+    }, 32000);
   } catch (e) {}
 }
 

@@ -274,6 +274,7 @@
         badge.textContent = `⚡ กวาดหน้า ${p}/${maxPages} (ได้แล้ว ${totalSent + orders.length} บิล)...`;
         await sendBatch(orders, false);
         totalSent += orders.length;
+        if (maxPages <= 20 && totalSent >= 300) break; // Cap auto-sweep at 300 recent bills (~5-7 days) for fast low-bandwidth sync
         if (p < maxPages) {
           if (!clickNextPage(p + 1)) break;
           // Wait up to 12s for 1000-row table to actually finish loading the next page!
