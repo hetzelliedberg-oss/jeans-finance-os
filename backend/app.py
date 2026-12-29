@@ -41,8 +41,12 @@ from backend.telegram_cloud_backup import (
     run_telegram_backup_loop,
 )
 
-# Restore latest DB snapshot from Telegram Cloud BEFORE init_db / Telethon starts (zero-expiry persistence!)
-restore_db_from_telegram_if_newer()
+# Restore latest DB snapshot from Telegram Cloud BEFORE init_db / Telethon starts (3 retries against transient boot hiccups!)
+for _r_try in range(3):
+    _r_res = restore_db_from_telegram_if_newer()
+    if _r_res.get("restored") or _r_res.get("skipped"):
+        break
+    import time as _rt; _rt.sleep(2)
 
 # Initialize database & schema
 init_db()
@@ -773,6 +777,12 @@ def telegram_verify_code(req: TelegramCodeRequest):
 def trigger_telegram_cloud_backup():
     """Manually trigger an immediate silent DB snapshot to Telegram Cloud"""
     return backup_db_to_telegram(force=True)
+
+
+@app.post("/api/admin/tg-restore")
+def trigger_telegram_cloud_restore():
+    """Manually trigger immediate restore from pinned Telegram Cloud DB snapshot"""
+    return restore_db_from_telegram_if_newer()
 
 
 @app.get("/api/telegram/dialogs")
