@@ -302,6 +302,26 @@ async def process_customer_turn(psid: str, trigger_type: str = "INSTANT_REPLY") 
                 (m.get("text", "") for m in reversed(messages) if m.get("sender_role") == "customer"),
                 "",
             )
+            # Zero-silence Auto-Tracking Assist: if customer asks about parcel/delivery/exchange shipping status,
+            # look up REAL tracking in myorder_sync or send warm instant reassurance while alerting staff!
+            auto_trk_reply = ""
+            if (not is_followup) and re.search(r"(เลขพัสดุ|ส่งหรือยัง|ส่งรึยัง|ส่งยัง|ส่งมาหรือยัง|ส่งคืนมาให้รึยัง|ส่งคืนมาหรือยัง|ตามของ|ถึงไหนแล้ว|เช็กพัสดุ|เช็คพัสดุ)", last_cust_msg or ""):
+                try:
+                    from myorder_audit import find_latest_parcel_for_customer
+                    cust_ph_m = re.search(r"0[689]\d[\s\-]?\d{3}[\s\-]?\d{4}", " ".join(m.get("text", "") for m in messages[-12:]))
+                    cust_ph = cust_ph_m.group(0) if cust_ph_m else ""
+                    p_hit = find_latest_parcel_for_customer(conv.get("customer_name") or "", cust_ph, days=21)
+                    if p_hit and p_hit.get("tracking_no"):
+                        st_txt = p_hit.get("parcel_status") or "เตรียมจัดส่ง"
+                        auto_trk_reply = f"เช็กให้แล้วค่ะพี่ เลขพัสดุ {p_hit['tracking_no']} (รอบ {p_hit.get('order_date','')}) สถานะล่าสุด: {st_txt} ค่ะ 🙏"
+                    else:
+                        auto_trk_reply = "ได้รับข้อความแล้วค่ะพี่ เดี๋ยวหนูรีบเช็กรอบจัดส่งกับคลังแล้วแจ้งเลขพัสดุกลับให้นะคะ 🙏"
+                    if auto_trk_reply and get_bool_setting("auto_pilot_enabled", True) and not get_bool_setting("dry_run_mode", False):
+                        sent_ok = await asyncio.to_thread(meta_client.send_message, psid, auto_trk_reply)
+                        if sent_ok:
+                            add_message(f"bot_trk_{int(time.time()*1000)}", psid, "bot", auto_trk_reply, "")
+                except Exception:
+                    auto_trk_reply = ""
             upsert_conversation(
                 {
                     "psid": psid,
@@ -317,10 +337,10 @@ async def process_customer_turn(psid: str, trigger_type: str = "INSTANT_REPLY") 
                 psid,
                 decision,
                 last_cust_msg,
-                grill["reason"],
+                grill["reason"] + (f" | AI ตอบกลับแล้ว: {auto_trk_reply[:60]}" if auto_trk_reply else ""),
             )
-            log_grill(psid, conv.get("customer_name", "ลูกค้า"), trigger_type, decision, grill["reason"], [])
-            return {"decision": decision, "reason": grill["reason"]}
+            log_grill(psid, conv.get("customer_name", "ลูกค้า"), trigger_type, decision, grill["reason"], [auto_trk_reply] if auto_trk_reply else [])
+            return {"decision": decision, "reason": grill["reason"], "auto_trk_reply": auto_trk_reply}
 
         # Generate 3-Enter bubbles (fetch full Ad post caption/price so reply matches exact post)
         stage = int(conv.get("followup_stage") or 0)
@@ -431,8 +451,16 @@ async def process_customer_turn(psid: str, trigger_type: str = "INSTANT_REPLY") 
                     _ret_hits = await asyncio.to_thread(find_returned_customer_history, conv.get("customer_name") or "", _ph_cand)
                     if _ret_hits:
                         _ret_seen.add(_ret_key)
-                        _ret_sum = ", ".join(f"{x.get('order_date','')} ฿{int(x.get('amount') or 0):,} ({x.get('tracking_no') or '-'})" for x in _ret_hits[:3])
+                        _ret_tot = sum(int(x.get("amount") or 0) for x in _ret_hits)
+                        _ret_lines = " | ".join(
+                            f"{x.get('order_date','')} ฿{int(x.get('amount') or 0):,} ({x.get('tracking_no') or '-'})"
+                            for x in _ret_hits[:10]
+                        )
                         _last_txt = next(((m.get("text") or "")[:100] for m in reversed(messages) if m.get("sender_role") == "customer"), "")
+                        _ret_reason = (
+                            f"🚨 RED FLAG ลูกค้าเคยตีกลับ {len(_ret_hits)} ครั้ง (รวมยอดตีกลับ ฿{_ret_tot:,}) "
+                            f"[{_ret_lines}] ทักแชทเข้ามา! (ระวังส่ง COD — แนะนำให้โอนก่อน)"
+                        )
                         await asyncio.to_thread(
                             notify_admins_boss_mode,
                             branch,
@@ -440,8 +468,21 @@ async def process_customer_turn(psid: str, trigger_type: str = "INSTANT_REPLY") 
                             psid,
                             "FRAUD_ALERT",
                             _last_txt,
-                            f"🚨 RED FLAG ลูกค้าเคยตีกลับ {len(_ret_hits)} ครั้ง [{_ret_sum}] ทักแชทเข้ามา! (ระวังส่ง COD — แนะนำให้โอนก่อน)",
+                            _ret_reason,
                         )
+                        # Also DM Owner directly so Owner never misses a repeat-returner alert
+                        try:
+                            from autonomous_cfo_agent import _send_owner_tg
+                            await asyncio.to_thread(
+                                _send_owner_tg,
+                                f"🚨 <b>[RED FLAG ลูกค้าเคยตีกลับทักแชท!]</b>\n"
+                                f"👤 <b>{conv.get('customer_name', 'ลูกค้า')}</b>\n"
+                                f"↩️ ประวัติตีกลับทั้งหมด (ตั้งแต่เคยสั่ง): <b>{len(_ret_hits)} ครั้ง | รวม ฿{_ret_tot:,}</b>\n"
+                                + "\n".join(f"  • {x.get('order_date','')} | {x.get('tracking_no') or '-'} | ฿{int(x.get('amount') or 0):,}" for x in _ret_hits[:10])
+                                + f"\n💬 ข้อความล่าสุด: {_last_txt}",
+                            )
+                        except Exception:
+                            pass
             except Exception as _re_err:
                 print(f"[ReturnRedFlag] warn: {_re_err}")
             # 1-second instant reply on new chats! 12s dedup prevents 3x-6x spam bursts (Sribuhom / Bom Simaporn fix)
@@ -1277,7 +1318,7 @@ async def _run_midnight_self_upgrade() -> Dict[str, Any]:
         if any(k in joined for k in ("ขออภัยค่ะ AI", "ขอโทษค่ะ AI", "บอทตอบผิด", "AI ตอบ")):
             if len(admin_fix_samples) < 8:
                 admin_fix_samples.append(f"[{c.get('customer_name')}] {joined[:360]}")
-        elif c.get("status") == "WON" and any(k in joined for k in ("2 ตัว", "2ตัว", "2,400", "2400", "2,100", "1,998", "1998")):
+        elif c.get("status") == "WON" and any(k in joined for k in ("2 ตัว", "2ตัว", "2,400", "2400", "2,100", "2,200", "2,300")):
             if len(win_samples) < 6:
                 win_samples.append(f"[{c.get('customer_name')}] {joined[:360]}")
 
@@ -1292,34 +1333,40 @@ async def _run_midnight_self_upgrade() -> Dict[str, Any]:
             f"แชทที่ปิดอัพเซล 2 ตัวสำเร็จ ({len(win_samples)}):\n" + ("\n".join(win_samples) or "(ไม่มี)")
         )
         payload = {"contents": [{"parts": [{"text": prompt}]}], "generationConfig": {"temperature": 0.0, "responseMimeType": "application/json", "maxOutputTokens": 450}}
-        model = os.getenv("GEMINI_MODEL", "gemini-2.5-flash").strip() or "gemini-2.5-flash"
-        for api_key in keys:
-            try:
-                r = await asyncio.to_thread(
-                    _req.post,
-                    f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
-                    headers={"x-goog-api-key": str(api_key).strip()},
-                    json=payload,
-                    timeout=15,
-                )
-                if r.status_code != 200:
-                    continue
-                raw = (((r.json().get("candidates") or [{}])[0].get("content") or {}).get("parts") or [{}])[0].get("text") or ""
-                parsed = _json.loads(raw)
-                for item in (parsed.get("rules") or [])[:3]:
-                    rt = str(item.get("rule_text") or "").strip()
-                    trig = str(item.get("trigger") or "auto_midnight").strip()[:60]
-                    pt = str(item.get("pattern_type") or "MISTAKE_FIX").strip()[:30]
-                    if rt and "เสื้อ" not in rt:
-                        upsert_learned_pattern(pt, trig, rt, 1)
-                        saved_rules.append(f"[{pt}] {rt[:120]}")
+        models_try = [m for m in dict.fromkeys([os.getenv("GEMINI_MODEL", "gemini-2.5-flash").strip() or "gemini-2.5-flash", "gemini-2.5-flash", "gemini-2.5-flash-lite"]) if m]
+        done_llm = False
+        for model in models_try:
+            if done_llm:
                 break
-            except Exception:
-                continue
+            for api_key in keys:
+                try:
+                    r = await asyncio.to_thread(
+                        _req.post,
+                        f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
+                        params={"key": api_key},
+                        json=payload,
+                        timeout=15,
+                    )
+                    if r.status_code != 200:
+                        continue
+                    raw = (((r.json().get("candidates") or [{}])[0].get("content") or {}).get("parts") or [{}])[0].get("text") or ""
+                    parsed = _json.loads(raw)
+                    for item in (parsed.get("rules") or [])[:3]:
+                        rt = str(item.get("rule_text") or "").strip()
+                        trig = str(item.get("trigger") or "auto_midnight").strip()[:60]
+                        pt = str(item.get("pattern_type") or "MISTAKE_FIX").strip()[:30]
+                        if rt and "เสื้อ" not in rt:
+                            upsert_learned_pattern(pt, trig, rt, 1)
+                            saved_rules.append(f"[{pt}] {rt[:120]}")
+                    done_llm = True
+                    break
+                except Exception:
+                    continue
 
+    # OWNER-ONLY privacy lock: 00:00 AI Self-Upgrade summary goes ONLY to Owner DM (never staff group!)
     tok = os.getenv("TELEGRAM_BOT_TOKEN", "")
-    office_cid = (os.getenv("TELEGRAM_OFFICE_LOPBURI_CHAT_ID", "-5519732256") or "-5519732256").strip()
-    if tok and office_cid:
+    owner_cid = (get_settings().get("TELEGRAM_OWNER_ID") or os.getenv("TELEGRAM_OWNER_ID", "") or "2146749969").strip()
+    if tok and owner_cid:
         summary_txt = (
             f"🧠 <b>[00:00 AI Self-Upgrade Report]</b>\n"
             f"• ตรวจแชทจริง: {len(convs)} แชท | พบแอดมินแก้ AI: {len(admin_fix_samples)} | ปิดคู่ 2 ตัว: {len(win_samples)}\n"
@@ -1329,7 +1376,7 @@ async def _run_midnight_self_upgrade() -> Dict[str, Any]:
             await asyncio.to_thread(
                 _req.post,
                 f"https://api.telegram.org/bot{tok}/sendMessage",
-                json={"chat_id": office_cid, "text": summary_txt, "parse_mode": "HTML"},
+                json={"chat_id": owner_cid, "text": summary_txt, "parse_mode": "HTML"},
                 timeout=10,
             )
         except Exception:
@@ -1347,7 +1394,7 @@ async def self_grill_loop() -> None:
             # Trigger 00:00 BKK Midnight Self-Postmortem & Self-Upgrade once per day automatically on Render!
             today_key = now_dt.strftime("%Y-%m-%d")
             if now_dt.hour == 0 and get_settings().get("last_midnight_upgrade_date") != today_key:
-                set_setting("last_midnight_upgrade_date", today_key)
+                update_setting("last_midnight_upgrade_date", today_key)
                 await _run_midnight_self_upgrade()
 
             convs = list_conversations(limit=100)
@@ -1425,19 +1472,18 @@ async def ads_monitor_loop() -> None:
                     pass
             except Exception as _mw:
                 print(f"[MovementWatch] {_mw}")
-            dry_run = get_bool_setting("dry_run_mode", False) or (not get_bool_setting("ads_auto_cut_enabled", False))
+            dry_run = get_bool_setting("dry_run_mode", False) or (not get_bool_setting("ads_auto_cut_enabled", True))
             res = await asyncio.to_thread(run_ads_monitor_cycle, dry_run)
             if res.get("paused_count"):
                 print(f"[AdsMonitor] Paused {res['paused_count']} adsets: {[p['adset_id'] for p in res['paused']]}")
-            # Daily 20:00 BKK Cloud Cross-Audit -> Telegram (runs 24/7 even when local PC is OFF)
-            bkk_now = datetime.now(BKK_TZ)
-            today_str = bkk_now.strftime("%Y-%m-%d")
-            if bkk_now.hour == 20 and last_audit_date != today_str:
-                last_audit_date = today_str
-                from myorder_audit import run_myorder_cross_audit
-                rep = await asyncio.to_thread(run_myorder_cross_audit, [], 3)
-                if rep.get("total_myorder_orders", 0) > 0:
-                    await _send_myorder_audit_telegram(rep)
+            # Autonomous 24/7 CFO & Audit Officer (12:00 / 18:00 / 22:30 TG Brief + 6h Cloud Backup + 2h 3-page MyOrder Sweep)
+            try:
+                from autonomous_cfo_agent import check_and_run_autonomous_schedules
+                cfo_res = await asyncio.to_thread(check_and_run_autonomous_schedules)
+                if cfo_res.get("actions"):
+                    print(f"[AutonomousCFO] Executed: {cfo_res['actions']}")
+            except Exception as _cfo_e:
+                print(f"[AutonomousCFO] Error: {_cfo_e}")
         except Exception as e:
             print(f"[AdsMonitor] Error: {e}")
         await asyncio.sleep(300)
@@ -1874,7 +1920,15 @@ def _maybe_auto_draft_order(psid: str, customer_name: str, branch: str = "ONLINE
         if any(mk in (m.get("text") or "") for mk in bill_markers):
             last_bill_idx = i
     active = msgs[last_bill_idx + 1 :] if last_bill_idx >= 0 else msgs
-    cust_texts = [(m.get("text") or "").strip() for m in active if m.get("sender_role") == "customer" and (m.get("text") or "").strip()]
+    # Only consider customer messages from the last 12 hours (NEVER re-trigger on old addresses/phones from weeks ago!)
+    _cutoff_12h = datetime.now(timezone.utc) - timedelta(hours=12)
+    cust_texts = [
+        (m.get("text") or "").strip()
+        for m in active
+        if m.get("sender_role") == "customer"
+        and (m.get("text") or "").strip()
+        and (not parse_iso_dt(m.get("created_at") or "") or parse_iso_dt(m.get("created_at") or "") >= _cutoff_12h)
+    ]
     if not cust_texts:
         return None
 
@@ -1896,11 +1950,11 @@ def _maybe_auto_draft_order(psid: str, customer_name: str, branch: str = "ONLINE
     if not (has_text_addr or has_vision_order_img):
         return None
 
-    # Dedupe: skip if we already created an order/draft for this PSID within the last 3 hours
+    # Dedupe: skip if we already created an order/draft for this PSID within the last 24 hours (survives restarts!)
     latest_o = get_latest_order_by_psid(psid)
     if latest_o:
         odt = parse_iso_dt(latest_o.get("created_at") or "")
-        if odt and (datetime.now(timezone.utc) - odt).total_seconds() < 10800:
+        if odt and (datetime.now(timezone.utc) - odt).total_seconds() < 86400:
             return None
 
     order = extract_order_from_chat(psid, customer_name or "ลูกค้า", msgs, branch or "ONLINE", ad_name or "")
@@ -2574,6 +2628,78 @@ async def api_delete_product(sku: str):
     return {"ok": delete_product_catalog(sku)}
 
 
+class SmartBroadcastDraftPayload(BaseModel):
+    customer_name: str = ""
+    recent_messages: List[str] = []
+    mode: str = "followup"  # "followup" | "promo"
+    promo_text: str = ""
+
+
+@app.post("/api/smart-broadcast-draft")
+async def api_smart_broadcast_draft(req: SmartBroadcastDraftPayload):
+    """Lightweight context-aware 3-Enter AI drafter for Jeans Smart Broadcast >24h Chrome Extension."""
+    cname = (req.customer_name or "").strip()
+    msgs = [str(m or "").strip() for m in (req.recent_messages or []) if str(m or "").strip()][-10:]
+    joined = "\n".join(msgs)
+
+    # 1. Hard safety skips: explicit rejection or serial returner (>=2 returns in myorder_sync)
+    if re.search(r"(ไม่เอา|ไม่รับ|ยังไม่เอา|รำคาญ|อย่าทัก|ไม่ต้องทัก|เลิกส่ง|บล็อก|สแปม|ซื้อแล้ว|ได้ของแล้ว)", joined, re.I):
+        return {"action": "SKIP", "reason": "ลูกค้าปฏิเสธ/ซื้อแล้ว", "bubbles": []}
+    try:
+        from myorder_audit import find_return_history_for_customer
+        ret_hist = await asyncio.to_thread(find_return_history_for_customer, "", cname)
+        if len(ret_hist or []) >= 2:
+            return {"action": "SKIP", "reason": f"เคยตีกลับ {len(ret_hist)} ครั้ง", "bubbles": []}
+    except Exception:
+        pass
+
+    # 2. Generate unique, warm, context-aware 3-Enter bubbles using gemini-2.5-flash
+    api_key = (os.getenv("GEMINI_API_KEY") or "").strip()
+    promo = (req.promo_text or "").strip()
+    if api_key:
+        prompt = (
+            "คุณคือแอดมินร้านยีนส์ Jeans Around พูดจาอ้อนๆ เป็นกันเอง สั้น กระชับ (ภาษาไทย)\n"
+            f"ชื่อลูกค้า: {cname}\n"
+            f"โหมด: {'ตามปิดการขายจากบริบทแชทเดิม' if req.mode == 'followup' else 'ชวนดูไลฟ์/แจ้งโปรโมชั่น'}\n"
+            f"ข้อความโปร/ลิงก์ (ถ้ามี): {promo or '-'}\n"
+            f"ประวัติแชทล่าสุด:\n{joined[:1200]}\n\n"
+            "กฎเหล็ก:\n"
+            "1) ห้ามแต่งรหัสสินค้า/ราคา/สต็อกขึ้นมาเองถ้าไม่มีในประวัติแชท\n"
+            "2) ถ้าลูกค้าบอกไม่เอา/ไม่สะดวก/เพิ่งโอนสั่งเสร็จแล้ว ให้ตอบ JSON {\"action\":\"SKIP\",\"reason\":\"...\",\"bubbles\":[]}\n"
+            "3) ถ้าลูกค้าเคยได้เลขบัญชีโอนแล้ว ห้ามชวนเปลี่ยนเป็นเก็บปลายทาง (ให้ตามแบบโอนอย่างสุภาพ)\n"
+            "4) แต่งคำใหม่ไม่ซ้ำเดิม 2-3 บรรทัดสั้นๆ (3-Enter) ถามนำให้ลูกค้าตอบง่าย เช่น ขอเอว/รุ่นที่ชอบ\n"
+            "ตอบเป็น JSON เท่านั้น: {\"action\":\"SEND\",\"reason\":\"ok\",\"bubbles\":[\"ประโยค1\",\"ประโยค2\",\"ประโยค3\"]}"
+        )
+        try:
+            def _call_gem():
+                r = requests.post(
+                    "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent",
+                    headers={"x-goog-api-key": api_key},
+                    json={"contents": [{"parts": [{"text": prompt}]}], "generationConfig": {"temperature": 0.8, "maxOutputTokens": 260}},
+                    timeout=15,
+                )
+                if r.status_code != 200:
+                    return None
+                txt = (r.json().get("candidates") or [{}])[0].get("content", {}).get("parts", [{}])[0].get("text", "")
+                m = re.search(r"\{.*\}", txt, re.S)
+                return json.loads(m.group(0)) if m else None
+
+            res = await asyncio.to_thread(_call_gem)
+            if isinstance(res, dict) and res.get("action") in ("SEND", "SKIP"):
+                b = [str(x).strip() for x in (res.get("bubbles") or []) if str(x).strip()][:3]
+                if req.mode == "promo" and promo and res["action"] == "SEND" and not any(promo in x for x in b):
+                    b = (b[:2] + [promo])[:3]
+                return {"action": res["action"], "reason": res.get("reason", "ok"), "bubbles": b}
+        except Exception:
+            pass
+
+    # Fallback warm non-identical draft if Gemini unavailable
+    hi = f"สวัสดีค่ะคุณ{cname[:18]} " if cname and len(cname) <= 24 else "สวัสดีค่ะแม่ "
+    if req.mode == "promo" and promo:
+        return {"action": "SEND", "reason": "fallback_promo", "bubbles": [f"{hi}แวะเอาโปรพิเศษมาฝากค่า 💕", "สนใจตัวไหนแคปทักหรือแจ้งเอวได้เลยนะคะ 🥰", promo]}
+    return {"action": "SEND", "reason": "fallback_followup", "bubbles": [f"{hi}รุ่นที่ดูไว้ยังชอบอยู่ไหมคะ 💕", "แจ้งเอว/สะโพกให้หนูช่วยเช็กไซส์สวยๆ ให้ได้เลยน้า 🥰"]}
+
+
 # ─── MYORDER FULL-LOOP CROSS-AUDIT (PAGE/TELEGRAM <-> MYORDER.AI) ───
 class MyOrderAuditPayload(BaseModel):
     orders: List[Dict[str, Any]] = []
@@ -2607,8 +2733,8 @@ async def _send_myorder_audit_telegram(report: Dict[str, Any]) -> bool:
     for rt in (report.get("returned") or [])[:5]:
         lines.append(f"  📦 ตีกลับ: {rt.get('customer_name')} ({rt.get('tracking_no')}) {rt.get('parcel_status')}")
     try:
-        from telegram_notifier import send_telegram_text
-        return await send_telegram_text("\n".join(lines))
+        from autonomous_cfo_agent import _send_owner_tg
+        return await asyncio.to_thread(_send_owner_tg, "\n".join(lines))
     except Exception as e:
         logger.warning("MyOrder audit Telegram alert error: %s", e)
         return False
@@ -2625,6 +2751,19 @@ async def api_myorder_audit(req: MyOrderAuditPayload):
             try:
                 from movement_watch import run_movement_watch
                 await asyncio.to_thread(run_movement_watch)
+            except Exception:
+                pass
+            # Persist freshly synced MyOrder rows to Telegram Cloud DB Backup (throttled 15m) so Render restarts NEVER wipe synced MyOrder rows!
+            try:
+                _now_t = time.time()
+                if _now_t - float(globals().get("_LAST_MO_CLOUD_BKP_TS", 0.0)) >= 10800:
+                    globals()["_LAST_MO_CLOUD_BKP_TS"] = _now_t
+                    import sys as _sys
+                    _be = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "backend")
+                    if _be not in _sys.path:
+                        _sys.path.insert(0, _be)
+                    from telegram_cloud_backup import backup_db_to_telegram
+                    await asyncio.to_thread(backup_db_to_telegram, False)
             except Exception:
                 pass
         asyncio.create_task(_instant_watch())
@@ -2776,7 +2915,27 @@ async def api_myorder_poll_command():
     global _MYORDER_PENDING_CMD
     cmd = _MYORDER_PENDING_CMD
     _MYORDER_PENDING_CMD = {}
+    if not cmd:
+        raw_db_cmd = (get_settings().get("myorder_pending_command") or "").strip()
+        if raw_db_cmd:
+            update_setting("myorder_pending_command", "")
+            try:
+                cmd = json.loads(raw_db_cmd)
+            except Exception:
+                cmd = {}
     return {"ok": True, "command": cmd or None}
+
+
+@app.get("/api/autonomous-status")
+async def api_autonomous_status():
+    from autonomous_cfo_agent import get_autonomous_status
+    return await asyncio.to_thread(get_autonomous_status)
+
+
+@app.post("/api/autonomous-audit/run-now")
+async def api_autonomous_audit_run_now(send_telegram: bool = True):
+    from autonomous_cfo_agent import run_full_autonomous_cycle_now
+    return await asyncio.to_thread(run_full_autonomous_cycle_now, send_telegram, "⚡ Manual Run")
 
 
 @app.get("/audit-factory")
@@ -2804,7 +2963,7 @@ async def api_audit_factory(days: int = 7, date_from: Optional[str] = None, date
 @app.post("/api/audit-factory/telegram")
 async def api_audit_factory_telegram(days: int = 7):
     from myorder_audit import run_audit_factory
-    from telegram_notifier import send_telegram_text
+    from autonomous_cfo_agent import _send_owner_tg
     bkk_now = datetime.now(BKK_TZ)
     d_to = bkk_now.strftime("%Y-%m-%d")
     d_from = f"{bkk_now.year}-01-01" if days >= 300 else (bkk_now - timedelta(days=max(1, int(days)) - 1)).strftime("%Y-%m-%d")
@@ -2825,8 +2984,21 @@ async def api_audit_factory_telegram(days: int = 7):
         lines.append(f"  💰 โอนตกหล่น: {x['order_date']} {x['customer_name']} ({x['phone']}) ฿{x['amount']:,}")
     for x in (fac["buckets"]["stuck_printed"] or [])[:5]:
         lines.append(f"  📦 ค้างส่ง: {x['order_date']} {x['customer_name']} ({x['tracking_no']}) ฿{x['amount']:,}")
-    ok = await send_telegram_text("\n".join(lines))
+    ok = await asyncio.to_thread(_send_owner_tg, "\n".join(lines))
     return {"ok": ok, "summary": s, "counts": c}
+
+
+@app.post("/api/thaipost-cloud-sync")
+async def api_thaipost_cloud_sync(force: bool = True):
+    from thaipost_cloud_tracker import sync_active_parcels_from_thaipost
+    return await asyncio.to_thread(sync_active_parcels_from_thaipost, force)
+
+
+@app.post("/api/thaipost-token")
+async def api_set_thaipost_token(payload: Dict[str, Any]):
+    tok = str(payload.get("token") or "").strip()
+    update_setting("THAIPOST_API_TOKEN", tok)
+    return {"ok": True, "configured": bool(tok)}
 
 
 @app.get("/api/stock-3way-audit")
@@ -2842,7 +3014,97 @@ async def api_stock_3way_audit_telegram(chat_id: Optional[str] = None):
     rep = await asyncio.to_thread(run_stock_3way_audit, True)
     msg = format_stock_3way_telegram(rep)
     tok = os.getenv("TELEGRAM_BOT_TOKEN", "")
-    target = (chat_id or get_settings().get("TELEGRAM_OFFICE_LOPBURI_CHAT_ID") or os.getenv("TELEGRAM_OFFICE_LOPBURI_CHAT_ID", "-5519732256")).strip()
+    target = (chat_id or get_settings().get("TELEGRAM_OWNER_ID") or os.getenv("TELEGRAM_OWNER_ID", "2146749969")).strip()
     ok = bool(tok and _send_tg(tok, target, msg))
     return {"ok": ok, "sent_to": target, "summary": rep.get("summary"), "red_flags": rep.get("red_flags")}
+
+
+@app.get("/api/audit-factory/export-claim.xlsx")
+async def api_export_myorder_claim_xlsx(year: int = 2026):
+    """On-demand zero-disk 3-sheet Excel export: Returned COD 2.14% Claim + Urgent Delivery Issues + Staff Errors."""
+    import io, sqlite3, openpyxl
+    from fastapi.responses import StreamingResponse
+    from myorder_audit import _get_fin_hub_path, run_audit_factory
+
+    def _build_xlsx() -> bytes:
+        d_from, d_to = f"{year}-01-01", f"{year}-12-31"
+        wb = openpyxl.Workbook()
+        wb.remove(wb.active)
+
+        # Sheet 1: ALL Returned COD Parcels (2.14% Claim from MyOrder) — direct from SQLite (NO 60-item cap!)
+        ws1 = wb.create_sheet("1_Claim_COD_2.14_Returns")
+        ws1.append(["OrderDate", "TrackingNo", "Customer", "Phone", "COD_Amount", "COD_Fee_2.14_Claim", "Status"])
+        con = sqlite3.connect(_get_fin_hub_path())
+        con.row_factory = sqlite3.Row
+        ret_rows = con.execute(
+            "SELECT order_date, tracking_no, customer_name, phone, amount, parcel_status "
+            "FROM myorder_sync WHERE order_date >= ? AND order_date <= ? AND parcel_status LIKE '%ตีกลับ%' "
+            "ORDER BY order_date DESC",
+            (d_from, d_to),
+        ).fetchall()
+        tot_cod, tot_fee = 0.0, 0.0
+        for r in ret_rows:
+            trk = str(r["tracking_no"] or "").upper()
+            amt = float(r["amount"] or 0)
+            fee = round(amt * 0.0214, 2) if trk.startswith("WA") and amt > 10 else 0.0
+            tot_cod += amt if fee > 0 else 0.0
+            tot_fee += fee
+            ws1.append([r["order_date"], trk, r["customer_name"], r["phone"], amt, fee, r["parcel_status"]])
+        ws1.append(["TOTAL COD CLAIM", "", f"{len(ret_rows)} rows", "", round(tot_cod, 2), round(tot_fee, 2), ""])
+
+        # Sheet 2: Live At-Risk / Delivery Fail / At-Branch / Signed COD Unpaid (last 30d)
+        ws2 = wb.create_sheet("2_Urgent_Followup_Gift")
+        ws2.append(["OrderDate", "TrackingNo", "Customer", "Phone", "Amount", "Status", "PaymentStatus"])
+        urg_rows = con.execute(
+            "SELECT order_date, tracking_no, customer_name, phone, amount, parcel_status, payment_status "
+            "FROM myorder_sync WHERE order_date >= date('now', '-30 day') AND ("
+            "parcel_status LIKE '%ไม่สำเร็จ%' OR parcel_status LIKE '%ปัญหา%' OR parcel_status LIKE '%ถึงสาขาปลายทาง%' "
+            "OR (parcel_status LIKE '%รับพัสดุ%' AND tracking_no LIKE 'WA%' AND payment_status NOT LIKE '%ชำระเงินแล้ว%')"
+            ") ORDER BY order_date ASC"
+        ).fetchall()
+        for r in urg_rows:
+            ws2.append([r["order_date"], r["tracking_no"], r["customer_name"], r["phone"], r["amount"], r["parcel_status"], r["payment_status"]])
+        con.close()
+
+        # Sheet 3: Staff Swaps + Underpaid + Stuck Printed (Full Year)
+        fac = run_audit_factory(d_from, d_to)
+        b = fac.get("buckets") or {}
+        ws3 = wb.create_sheet("3_Staff_RedFlags")
+        ws3.append(["Category", "OrderDate", "Customer", "Phone", "Amount", "TrackingNo", "Detail"])
+        for cat, key in [("SWAP_COD_TRF", "payment_swaps"), ("UNDERPAID", "real_underpaid"), ("STUCK_48H", "stuck_printed"), ("GHOST_NO_TRK", "no_tracking_ghost"), ("TG_DUP", "exact_dups_tg")]:
+            for x in (b.get(key) or []):
+                ws3.append([cat, x.get("order_date") or x.get("date") or "", x.get("customer_name") or "", x.get("phone") or "", x.get("amount") or x.get("tg_amount") or 0, x.get("tracking_no") or "", x.get("parcel_status") or x.get("swap_type") or ""])
+
+        # Sheet 4: Omni-Red-Flag Brain (Weird 1-5฿ COD/WB + Double Ship + Bad Phone + Off-Book MO)
+        from omni_red_flag_brain import scan_omni_red_flags
+        omni = scan_omni_red_flags(_get_fin_hub_path(), d_from, d_to)
+        ob = omni.get("buckets") or {}
+        ws4 = wb.create_sheet("4_Omni_WeirdAmt_Dup_BadPh")
+        ws4.append(["Category", "OrderDate", "Customer", "Phone", "Amount_or_Sum", "TrackingNo", "Reason"])
+        for cat, key in [
+            ("WEIRD_COD_1_499B", "weird_cod_low"),
+            ("DOUBLE_SHIP_SAME_DAY", "double_ship_same_day"),
+            ("WEIRD_WB_0_50B_NONBRANCH", "weird_wb_suspicious"),
+            ("BAD_PHONE_OR_BLANK", "bad_phone_or_blank"),
+            ("OFFBOOK_MO_NO_TG_RECENT", "offbook_myorder_no_tg"),
+        ]:
+            rows_cat = ob.get(key) or []
+            if key == "offbook_myorder_no_tg":
+                rows_cat = [r for r in rows_cat if str(r.get("order_date") or "") >= f"{year}-11-01"]
+            for x in rows_cat:
+                trk = x.get("tracking_no") or ", ".join(x.get("trackings") or [])
+                amt_v = x.get("amount") if x.get("amount") is not None else (x.get("mo_sum") or 0)
+                ws4.append([cat, x.get("order_date") or "", x.get("customer_name") or "-", x.get("phone") or "", amt_v, trk, x.get("reason") or ""])
+
+        buf = io.BytesIO()
+        wb.save(buf)
+        return buf.getvalue()
+
+    data = await asyncio.to_thread(_build_xlsx)
+    return StreamingResponse(
+        io.BytesIO(data),
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": f'attachment; filename="MYORDER_AUDIT_CLAIM_{year}.xlsx"'},
+    )
+
 

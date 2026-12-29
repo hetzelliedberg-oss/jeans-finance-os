@@ -583,10 +583,12 @@ def run_ads_monitor_cycle(dry_run: bool = False) -> Dict[str, Any]:
                 and online_pur_active >= 3
                 and old_sc > 0
             ):
-                new_sc = old_sc + 200000  # +2,000 THB in satang
+                # CRITICAL: Meta GET returns spend_cap in satang (e.g. 1000000 = 10,000 THB),
+                # while Meta POST spend_cap expects BAHT integer string (e.g. "12000")!
+                new_sc_thb = min(int(round(old_sc / 100.0)) + 2000, 16000)
                 up = requests.post(
                     f"https://graph.facebook.com/v21.0/{ad_acct}",
-                    data={"spend_cap": str(new_sc), "access_token": tok},
+                    data={"spend_cap": str(new_sc_thb), "access_token": tok},
                     timeout=15,
                 ).json()
                 if up.get("success"):
