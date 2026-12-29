@@ -236,7 +236,15 @@ def learn_from_page_chats(conv_limit: int = 200) -> Dict[str, Any]:
             if curr_from != meta_client.page_id and next_from == meta_client.page_id:
                 q_text = (m_curr.get("message") or "").strip()
                 a_text = (m_next.get("message") or "").strip()
-                if len(q_text) >= 2 and len(a_text) >= 5 and not any(sig in a_text for sig in _bot_sigs):
+                _junk_admin = ("ไลน์ไหน", "เอาตัวเดียว", "ส่งเปลี่ยน", "เลขพัสดุ", "โอนคืน", "ขอโทษ", "ขออภัย", "รอสักครู่", "ทำเครื่องหมายคำสั่งซื้อ")
+                _sales_value = ("เอว", "สะโพก", "ไซส์", "ผ้ายืด", "เก็บพุง", "พราง", "ปลายทาง", "ส่งฟรี", "2 ตัว", "คู่", "โปร", "รับ", "ใส่สบาย", "ทรง")
+                if (
+                    len(q_text) >= 3
+                    and len(a_text) >= 28
+                    and not any(sig in a_text for sig in _bot_sigs)
+                    and not any(jk in a_text for jk in _junk_admin)
+                    and (win_weight >= 2 or any(sv in a_text for sv in _sales_value))
+                ):
                     intent = detect_intent(q_text)
                     topic = _infer_topic(q_text + " " + a_text)
                     upsert_learned_pattern(

@@ -1372,7 +1372,12 @@ def generate_3enter_reply(
         (a for a in ads_kb if ad_name and a.get("ad_name") == ad_name),
         None,
     )
-    patterns = list_learned_patterns(branch=branch)[:6]
+    _weak_pat = ("ไลน์ไหน", "เอาตัวเดียว", "ส่งเปลี่ยน", "เลขพัสดุ", "โอนคืน", "ขอโทษ", "ขออภัย", "รอสักครู่")
+    patterns = [
+        p for p in list_learned_patterns(branch=branch)
+        if len((p.get("admin_reply_example") or "").strip()) >= 28
+        and not any(wk in (p.get("admin_reply_example") or "") for wk in _weak_pat)
+    ][:6]
 
     last_c_raw = next(((m.get("text") or "").lower() for m in reversed(messages or []) if m.get("sender_role") == "customer"), "")
 
