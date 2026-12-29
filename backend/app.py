@@ -396,11 +396,10 @@ def _enrich_orders_with_myorder(conn, orders_list: list) -> dict:
         best_score = 9999
         for c in cands:
             diff = _days_between(odate, str(c.get("order_date") or ""))
-            if -1 <= diff <= 12:
+            if 0 <= diff <= 12:  # Never match today's new order to a returning VIP's older parcel from yesterday!
                 mo_amt = float(c.get("amount") or 0)
                 amt_pen = 0 if (tg_amt > 0 and abs(mo_amt - tg_amt) <= 50) else 25
-                neg_pen = 40 if diff < 0 else 0  # Avoid matching a returning VIP's older parcel from yesterday!
-                score = abs(diff) * 10 + neg_pen + amt_pen + (0 if c.get("tracking_no") else 50)
+                score = diff * 10 + amt_pen + (0 if c.get("tracking_no") else 50)
                 if score < best_score:
                     best_score = score
                     best = c
