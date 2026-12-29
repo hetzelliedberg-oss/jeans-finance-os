@@ -199,19 +199,23 @@ def check_and_reset_spend_cap_0800() -> Dict[str, Any]:
                     break
                 _act_url, _act_params = _nxt, None
 
-            # Fetch exact status of ONLY our whitelisted campaign IDs (100% immune to pagination!)
+            # Fetch exact status of ONLY our whitelisted campaign IDs + their child adsets (100% immune to pagination!)
             r_wl = requests.get(
                 "https://graph.facebook.com/v21.0/",
-                params={"ids": ",".join(wl_ids), "fields": "id,name,status", "access_token": tok},
+                params={"ids": ",".join(wl_ids), "fields": "id,name,status,adsets{id,status}", "access_token": tok},
                 timeout=25,
             ).json()
             camp_by_id = {str(k): v for k, v in (r_wl or {}).items() if isinstance(v, dict) and v.get("id")}
 
             # If a whitelisted campaign is already ACTIVE, pause briefly to force Meta delivery kick-start; if PAUSED, directly activate
             to_reopen = [cid for cid in wl_ids if cid in camp_by_id]
+            paused_adset_ids = []
             total_target = len(to_reopen)
             for cid in to_reopen:
                 target_names.append(camp_by_id[cid].get("name") or cid)
+                for _as in ((camp_by_id[cid].get("adsets") or {}).get("data") or []):
+                    if _as.get("id") and _as.get("status") != "ACTIVE":
+                        paused_adset_ids.append(str(_as["id"]))
                 if camp_by_id[cid].get("status") == "ACTIVE":
                     try:
                         requests.post(f"https://graph.facebook.com/v21.0/{cid}", data={"status": "PAUSED", "access_token": tok}, timeout=15)
@@ -220,6 +224,12 @@ def check_and_reset_spend_cap_0800() -> Dict[str, Any]:
             update_setting("campaign_kick_pending", json.dumps(to_reopen))
             if to_reopen:
                 time.sleep(3)
+            # Re-activate any PAUSED child adsets inside the 11 whitelisted campaigns (prevents zombie ACTIVE campaigns with 0 spend!)
+            for asid in paused_adset_ids:
+                try:
+                    requests.post(f"https://graph.facebook.com/v21.0/{asid}", data={"status": "ACTIVE", "access_token": tok}, timeout=15)
+                except Exception:
+                    pass
             pending = list(to_reopen)
             for _ in range(3):
                 nxt = []
@@ -561,46 +571,38 @@ def run_ads_monitor_cycle(dry_run: bool = False) -> Dict[str, Any]:
             cur_daily_cap = int(cap_state.get("daily_cap") or 10000)
             scale_info = {"today_online_spend": round(tot_onl_sp, 2), "real_online_sales": round(real_online_sales, 2), "real_roas": real_roas, "daily_cap": cur_daily_cap}
 
-            # Fetch real-time Meta spend_cap & amount_spent FIRST (immune to 15-min Insights lag!)
-            acct_meta = requests.get(
-                f"https://graph.facebook.com/v21.0/{ad_acct}",
-                params={"fields": "spend_cap,amount_spent", "access_token": tok},
-                timeout=15,
-            ).json()
-            old_sc = int(acct_meta.get("spend_cap") or 0)
-            old_asp = int(acct_meta.get("amount_spent") or 0)
-            rem_thb = (old_sc - old_asp) / 100.0 if old_sc > 0 else 99999.0
-            near_cap = (tot_onl_sp >= (cur_daily_cap * 0.90)) or (old_sc > 0 and rem_thb <= 800.0)
-            scale_info["remaining_thb"] = round(rem_thb, 2)
-
-            # Rule C: Step-Scale +2,000 THB when near cap (insights >=90% OR real-time remaining <=800฿), before 18:00, Real ROAS >= 3.5x (~18%+ Net Margin), active >= 5 (msg>=2, pur>=3), max 16,000
+            # Rule C: Step-Scale +2,000 THB when spend >= 95% of cap, before 18:00, Real ROAS >= 3.5x (~18%+ Net Margin), active >= 5 (msg>=2, pur>=3), max 16,000
             if (
                 bkk_hour < 18
                 and cur_daily_cap < 16000
-                and near_cap
+                and tot_onl_sp >= (cur_daily_cap * 0.95)
                 and real_roas >= 3.5
                 and online_msg_active >= 2
                 and online_pur_active >= 3
-                and old_sc > 0
             ):
-                # CRITICAL: Meta GET returns spend_cap in satang (e.g. 1000000 = 10,000 THB),
-                # while Meta POST spend_cap expects BAHT integer string (e.g. "12000")!
-                new_sc_thb = min(int(round(old_sc / 100.0)) + 2000, 16000)
-                up = requests.post(
+                acct_meta = requests.get(
                     f"https://graph.facebook.com/v21.0/{ad_acct}",
-                    data={"spend_cap": str(new_sc_thb), "access_token": tok},
+                    params={"fields": "spend_cap,amount_spent", "access_token": tok},
                     timeout=15,
                 ).json()
-                if up.get("success"):
-                    new_daily_cap = cur_daily_cap + 2000
-                    cap_state["daily_cap"] = new_daily_cap
-                    update_setting("ads_step_scale_state", json.dumps(cap_state))
-                    scale_info["scaled_to"] = new_daily_cap
-                    _notify_ads_paused(
-                        f"🚀 <b>Auto Step-Scale Cap สำเร็จ!</b> ฿{cur_daily_cap:,} → <b>฿{new_daily_cap:,}</b>\n"
-                        f"• แอดออนไลน์วันนี้: ฿{tot_onl_sp:,.0f} (เหลือ Cap จริง ฿{rem_thb:,.0f}) | ยอดขายจริง TG: ฿{real_online_sales:,.0f} (<b>Real ROAS {real_roas:.2f}x</b>)\n"
-                        f"• แคมที่วิ่งอยู่: ทัก {online_msg_active} + ซื้อ {online_pur_active}"
-                    )
+                old_sc = int(acct_meta.get("spend_cap") or 0)
+                if old_sc > 0:
+                    new_sc = old_sc + 200000  # +2,000 THB in satang
+                    up = requests.post(
+                        f"https://graph.facebook.com/v21.0/{ad_acct}",
+                        data={"spend_cap": str(new_sc), "access_token": tok},
+                        timeout=15,
+                    ).json()
+                    if up.get("success"):
+                        new_daily_cap = cur_daily_cap + 2000
+                        cap_state["daily_cap"] = new_daily_cap
+                        update_setting("ads_step_scale_state", json.dumps(cap_state))
+                        scale_info["scaled_to"] = new_daily_cap
+                        _notify_ads_paused(
+                            f"🚀 <b>Auto Step-Scale Cap สำเร็จ!</b> ฿{cur_daily_cap:,} → <b>฿{new_daily_cap:,}</b>\n"
+                            f"• แอดออนไลน์วันนี้: ฿{tot_onl_sp:,.0f} | ยอดขายจริง TG: ฿{real_online_sales:,.0f} (<b>Real ROAS {real_roas:.2f}x</b>)\n"
+                            f"• แคมที่วิ่งอยู่: ทัก {online_msg_active} + ซื้อ {online_pur_active}"
+                        )
             # Rule D: Emergency Brake if spend >= 9,000 and Real ROAS < 2.2x
             elif tot_onl_sp >= 9000.0 and real_roas < 2.2 and not cap_state.get("brake_triggered"):
                 cap_state["brake_triggered"] = True
