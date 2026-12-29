@@ -561,38 +561,44 @@ def run_ads_monitor_cycle(dry_run: bool = False) -> Dict[str, Any]:
             cur_daily_cap = int(cap_state.get("daily_cap") or 10000)
             scale_info = {"today_online_spend": round(tot_onl_sp, 2), "real_online_sales": round(real_online_sales, 2), "real_roas": real_roas, "daily_cap": cur_daily_cap}
 
-            # Rule C: Step-Scale +2,000 THB when spend >= 95% of cap, before 18:00, Real ROAS >= 3.5x (~18%+ Net Margin), active >= 5 (msg>=2, pur>=3), max 16,000
+            # Fetch real-time Meta spend_cap & amount_spent FIRST (immune to 15-min Insights lag!)
+            acct_meta = requests.get(
+                f"https://graph.facebook.com/v21.0/{ad_acct}",
+                params={"fields": "spend_cap,amount_spent", "access_token": tok},
+                timeout=15,
+            ).json()
+            old_sc = int(acct_meta.get("spend_cap") or 0)
+            old_asp = int(acct_meta.get("amount_spent") or 0)
+            rem_thb = (old_sc - old_asp) / 100.0 if old_sc > 0 else 99999.0
+            near_cap = (tot_onl_sp >= (cur_daily_cap * 0.90)) or (old_sc > 0 and rem_thb <= 800.0)
+            scale_info["remaining_thb"] = round(rem_thb, 2)
+
+            # Rule C: Step-Scale +2,000 THB when near cap (insights >=90% OR real-time remaining <=800฿), before 18:00, Real ROAS >= 3.5x (~18%+ Net Margin), active >= 5 (msg>=2, pur>=3), max 16,000
             if (
                 bkk_hour < 18
                 and cur_daily_cap < 16000
-                and tot_onl_sp >= (cur_daily_cap * 0.95)
+                and near_cap
                 and real_roas >= 3.5
                 and online_msg_active >= 2
                 and online_pur_active >= 3
+                and old_sc > 0
             ):
-                acct_meta = requests.get(
+                new_sc = old_sc + 200000  # +2,000 THB in satang
+                up = requests.post(
                     f"https://graph.facebook.com/v21.0/{ad_acct}",
-                    params={"fields": "spend_cap,amount_spent", "access_token": tok},
+                    data={"spend_cap": str(new_sc), "access_token": tok},
                     timeout=15,
                 ).json()
-                old_sc = int(acct_meta.get("spend_cap") or 0)
-                if old_sc > 0:
-                    new_sc = old_sc + 200000  # +2,000 THB in satang
-                    up = requests.post(
-                        f"https://graph.facebook.com/v21.0/{ad_acct}",
-                        data={"spend_cap": str(new_sc), "access_token": tok},
-                        timeout=15,
-                    ).json()
-                    if up.get("success"):
-                        new_daily_cap = cur_daily_cap + 2000
-                        cap_state["daily_cap"] = new_daily_cap
-                        update_setting("ads_step_scale_state", json.dumps(cap_state))
-                        scale_info["scaled_to"] = new_daily_cap
-                        _notify_ads_paused(
-                            f"🚀 <b>Auto Step-Scale Cap สำเร็จ!</b> ฿{cur_daily_cap:,} → <b>฿{new_daily_cap:,}</b>\n"
-                            f"• แอดออนไลน์วันนี้: ฿{tot_onl_sp:,.0f} | ยอดขายจริง TG: ฿{real_online_sales:,.0f} (<b>Real ROAS {real_roas:.2f}x</b>)\n"
-                            f"• แคมที่วิ่งอยู่: ทัก {online_msg_active} + ซื้อ {online_pur_active}"
-                        )
+                if up.get("success"):
+                    new_daily_cap = cur_daily_cap + 2000
+                    cap_state["daily_cap"] = new_daily_cap
+                    update_setting("ads_step_scale_state", json.dumps(cap_state))
+                    scale_info["scaled_to"] = new_daily_cap
+                    _notify_ads_paused(
+                        f"🚀 <b>Auto Step-Scale Cap สำเร็จ!</b> ฿{cur_daily_cap:,} → <b>฿{new_daily_cap:,}</b>\n"
+                        f"• แอดออนไลน์วันนี้: ฿{tot_onl_sp:,.0f} (เหลือ Cap จริง ฿{rem_thb:,.0f}) | ยอดขายจริง TG: ฿{real_online_sales:,.0f} (<b>Real ROAS {real_roas:.2f}x</b>)\n"
+                        f"• แคมที่วิ่งอยู่: ทัก {online_msg_active} + ซื้อ {online_pur_active}"
+                    )
             # Rule D: Emergency Brake if spend >= 9,000 and Real ROAS < 2.2x
             elif tot_onl_sp >= 9000.0 and real_roas < 2.2 and not cap_state.get("brake_triggered"):
                 cap_state["brake_triggered"] = True
