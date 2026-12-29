@@ -1335,6 +1335,7 @@ def analyze_customer_image_with_gemini(image_url: str) -> Optional[Dict[str, Any
 
 
 def _make_genai_client(api_key: str):
+    from google import genai
     k = (api_key or "").strip()
     if k.startswith("AQ."):
         return genai.Client(vertexai=True, api_key=k)
