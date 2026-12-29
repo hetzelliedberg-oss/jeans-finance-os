@@ -162,7 +162,11 @@ def find_returned_customer_history(customer_name: str = "", phone: str = "") -> 
         for r in rows:
             r_ph = _norm_phone(r["phone"] or "")
             r_nm = _norm_name(r["customer_name"] or "")
-            matched = (ph and len(ph) >= 9 and r_ph == ph) or (len(nm) >= 5 and r_nm and (nm == r_nm or (len(nm) >= 7 and (nm in r_nm or r_nm in nm))))
+            matched = (
+                (ph and len(ph) >= 9 and r_ph == ph)
+                or (len(nm) >= 6 and len(r_nm) >= 6 and nm == r_nm)
+                or (len(nm) >= 9 and len(r_nm) >= 9 and (nm in r_nm or r_nm in nm))
+            )
             if matched:
                 k = r["tracking_no"] or f"{r['order_date']}_{r['amount']}"
                 if k not in seen_trk:
