@@ -1295,15 +1295,10 @@ async def _run_midnight_self_upgrade() -> Dict[str, Any]:
         model = os.getenv("GEMINI_MODEL", "gemini-2.5-flash").strip() or "gemini-2.5-flash"
         for api_key in keys:
             try:
-                _ep = (
-                    f"https://aiplatform.googleapis.com/v1/publishers/google/models/{model}:generateContent"
-                    if str(api_key).strip().startswith("AQ.")
-                    else f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
-                )
                 r = await asyncio.to_thread(
                     _req.post,
-                    _ep,
-                    params={"key": api_key},
+                    f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
+                    headers={"x-goog-api-key": str(api_key).strip()},
                     json=payload,
                     timeout=15,
                 )

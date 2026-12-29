@@ -1336,10 +1336,7 @@ def analyze_customer_image_with_gemini(image_url: str) -> Optional[Dict[str, Any
 
 def _make_genai_client(api_key: str):
     from google import genai
-    k = (api_key or "").strip()
-    if k.startswith("AQ."):
-        return genai.Client(vertexai=True, api_key=k)
-    return genai.Client(api_key=k, http_options={"api_version": "v1beta"})
+    return genai.Client(api_key=(api_key or "").strip(), http_options={"api_version": "v1beta"})
 
 
 LAST_LLM_STATUS: Dict[str, Any] = {"model": "", "key_slot": "", "ok": False, "error": "", "at": ""}
@@ -1758,8 +1755,8 @@ def generate_3enter_reply(
                 if now_ts >= _m429.get((k_idx, m), 0.0)
             ]
             if not attempts:
-                # Never stay dead with empty attempts: retry the soonest-cooled (gemini-2.5-flash) slot across all keys
-                attempts = [("gemini-2.5-flash", k_idx) for k_idx in key_indices]
+                # Never stay dead with empty attempts: retry gemini-3.6-flash / gemini-3.8-flash across all keys
+                attempts = [(m, k_idx) for m in ("gemini-3.6-flash", "gemini-3.8-flash", "gemini-3.5-flash-lite") for k_idx in key_indices]
             last_real_err = ""
             for cand_model, k_idx in attempts:
                 cur_key = api_keys[k_idx]
