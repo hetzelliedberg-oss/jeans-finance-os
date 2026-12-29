@@ -244,8 +244,13 @@ def ai_critic_check_and_rewrite(
     }
     for api_key in keys:
         try:
+            _ep = (
+                f"https://aiplatform.googleapis.com/v1/publishers/google/models/{model}:generateContent"
+                if str(api_key).strip().startswith("AQ.")
+                else f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+            )
             r = requests.post(
-                f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
+                _ep,
                 params={"key": api_key},
                 json=payload,
                 timeout=6,
