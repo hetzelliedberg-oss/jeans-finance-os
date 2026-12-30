@@ -580,21 +580,38 @@ def run_ads_monitor_cycle(dry_run: bool = False) -> Dict[str, Any]:
             _fp = _get_fin_hub_path()
             real_online_sales = 0.0
             real_online_orders = 0
+            real_online_cogs = 0.0
+            real_online_cod = 0.0
+            fin_labor = 1132.0
+            fin_misc_rate = 15.0
+            fin_cod_pct = 2.14
             if _fp and os.path.exists(_fp):
                 _c = _sq.connect(_fp, timeout=5.0)
                 _r = _c.execute(
-                    "SELECT COUNT(*), COALESCE(SUM(total_sales),0) FROM orders WHERE order_date = ? AND status != 'cancelled' AND source_channel = 'online'",
+                    "SELECT COUNT(*), COALESCE(SUM(total_sales),0), COALESCE(SUM(cogs_total),0), COALESCE(SUM(cod_amount),0) "
+                    "FROM orders WHERE order_date = ? AND status != 'cancelled' AND source_channel = 'online'",
                     (bkk_today,),
                 ).fetchone()
                 real_online_orders = int(_r[0] or 0) if _r else 0
                 real_online_sales = float(_r[1] or 0.0) if _r else 0.0
+                real_online_cogs = float(_r[2] or 0.0) if _r else 0.0
+                real_online_cod = float(_r[3] or 0.0) if _r else 0.0
+                try:
+                    _fset = dict(_c.execute("SELECT key, value FROM settings WHERE key IN ('ONLINE_LABOR_DAILY','ONLINE_MISC_PER_ORDER','ONLINE_COD_FEE_PCT')").fetchall())
+                    fin_labor = float(_fset.get("ONLINE_LABOR_DAILY") or 1132.0)
+                    fin_misc_rate = float(_fset.get("ONLINE_MISC_PER_ORDER") or 15.0)
+                    fin_cod_pct = float(_fset.get("ONLINE_COD_FEE_PCT") or 2.14)
+                except Exception:
+                    pass
                 _c.close()
 
             eff_spend = acct_today_spend
             real_roas = round(real_online_sales / eff_spend, 2) if eff_spend > 0 else 0.0
             meta_roas_all = round(meta_today_val / eff_spend, 2) if eff_spend > 0 else 0.0
             ads_pct = round((eff_spend / real_online_sales) * 100.0, 2) if real_online_sales > 0 else 0.0
-            est_net_profit = round(real_online_sales * 0.50 - eff_spend, 0)
+            # Exact Finance OS online net profit (real SKU COGS + office labor + COD 2.14% + packing + live Meta ads)
+            exact_online_exp = eff_spend + fin_labor + (real_online_orders * fin_misc_rate) + (real_online_cod * (fin_cod_pct / 100.0))
+            est_net_profit = round(real_online_sales - real_online_cogs - exact_online_exp, 0)
             npm_pct = round((est_net_profit / real_online_sales) * 100.0, 2) if real_online_sales > 0 else 0.0
 
             st_cap = get_settings()
@@ -649,7 +666,7 @@ def run_ads_monitor_cycle(dry_run: bool = False) -> Dict[str, Any]:
                         f"• <b>รอบ 15 นาทีล่าสุด:</b> แอด +฿{d15_sp:,.0f} | ทัก +{d15_msg} ({d15_cpr}) | TG +{d15_ord} บิล (+฿{d15_sl:,.0f})\n"
                         f"• <b>รวมทั้งบัญชี (เปิด+ปิด):</b> แอด ฿{eff_spend:,.0f} | TG <b>฿{real_online_sales:,.0f}</b> ({real_online_orders} บิล)\n"
                         f"• <b>True ROAS:</b> <b>{real_roas:.2f}x</b> (Meta {meta_roas_all:.2f}x) | <b>% Ads:</b> <b>{ads_pct:.1f}%</b>\n"
-                        f"• <b>กำไรออนไลน์ (~NPM):</b> <b>฿{est_net_profit:+,.0f} ({npm_pct:.1f}% | {d15_npm:+.1f}%)</b> | วิ่งอยู่: ซื้อ {online_pur_active} + ทัก {online_msg_active}"
+                        f"• <b>กำไรออนไลน์จริง (NPM ตรง Finance OS):</b> <b>฿{est_net_profit:+,.0f} ({npm_pct:.1f}% | {d15_npm:+.1f}%)</b> | วิ่งอยู่: ซื้อ {online_pur_active} + ทัก {online_msg_active}"
                     )
                     rep15 = {
                         "date": bkk_today,
