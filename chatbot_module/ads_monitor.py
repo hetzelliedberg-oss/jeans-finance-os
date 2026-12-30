@@ -577,47 +577,46 @@ def run_ads_monitor_cycle(dry_run: bool = False) -> Dict[str, Any]:
             except Exception:
                 pass
 
-            # Exact 100% match with Finance OS Web P&L: call calculate_pnl() directly (COGS + commission + labor + packing + COD 2.14% + ads)
+            _fp = _get_fin_hub_path()
             real_online_sales = 0.0
             real_online_orders = 0
-            est_net_profit = 0.0
-            npm_pct = 0.0
-            eff_spend = acct_today_spend
+            exact_fin_net = None
+            # Single Source of Truth: query our own local Finance OS /api/pnl (0 bytes outbound bandwidth!)
+            # so Telegram Noti matches the Finance OS dashboard to the exact baht & decimal!
             try:
-                import sys as _sys_fe
-                _root_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-                if _root_dir not in _sys_fe.path:
-                    _sys_fe.path.insert(0, _root_dir)
-                from backend.fb_ads_client import sync_fb_ads_to_db
-                sync_fb_ads_to_db(bkk_today, bkk_today)
-                from backend.finance_engine import calculate_pnl
-                _pkpi = (calculate_pnl(bkk_today, bkk_today, "online") or {}).get("kpi") or {}
-                real_online_orders = int(_pkpi.get("orders_count") or 0)
-                real_online_sales = float(_pkpi.get("sales") or 0.0)
-                est_net_profit = round(float(_pkpi.get("net_profit") or 0.0), 2)
-                npm_pct = round(float(_pkpi.get("net_margin") or 0.0), 2)
+                _port = os.getenv("PORT", "10000")
+                _pr = requests.get(
+                    f"http://127.0.0.1:{_port}/api/pnl",
+                    params={"start_date": bkk_today, "end_date": bkk_today, "channel": "online"},
+                    timeout=10,
+                ).json()
+                _kpi = _pr.get("kpi") or {}
+                if _kpi:
+                    real_online_sales = float(_kpi.get("online_sales") or _kpi.get("sales") or 0.0)
+                    real_online_orders = int(_kpi.get("orders_count") or 0)
+                    exact_fin_net = float(_kpi.get("online_net_profit") if _kpi.get("online_net_profit") is not None else (_kpi.get("net_profit") or 0.0))
             except Exception:
-                _fp = _get_fin_hub_path()
-                if _fp and os.path.exists(_fp):
-                    _c = _sq.connect(_fp, timeout=5.0)
-                    _r = _c.execute(
-                        "SELECT COUNT(*), COALESCE(SUM(total_sales),0), COALESCE(SUM(cogs_total),0), COALESCE(SUM(cod_amount),0), COALESCE(SUM(commission_amount),0) "
-                        "FROM orders WHERE order_date = ? AND status != 'cancelled' AND source_channel = 'online'",
-                        (bkk_today,),
-                    ).fetchone()
-                    real_online_orders = int(_r[0] or 0) if _r else 0
-                    real_online_sales = float(_r[1] or 0.0) if _r else 0.0
-                    _cogs = float(_r[2] or 0.0) if _r else 0.0
-                    _cod = float(_r[3] or 0.0) if _r else 0.0
-                    _comm = float(_r[4] or 0.0) if _r else 0.0
-                    _c.close()
-                    _exp = eff_spend + 1132.0 + _comm + (real_online_orders * 15.0) + (_cod * 0.0214)
-                    est_net_profit = round(real_online_sales - _cogs - _exp, 2)
-                    npm_pct = round((est_net_profit / real_online_sales) * 100.0, 2) if real_online_sales > 0 else 0.0
+                pass
 
+            if real_online_sales <= 0 and _fp and os.path.exists(_fp):
+                _c = _sq.connect(_fp, timeout=5.0)
+                _r = _c.execute(
+                    "SELECT COUNT(*), COALESCE(SUM(total_sales),0) FROM orders WHERE order_date = ? AND status != 'cancelled' AND source_channel = 'online'",
+                    (bkk_today,),
+                ).fetchone()
+                real_online_orders = int(_r[0] or 0) if _r else 0
+                real_online_sales = float(_r[1] or 0.0) if _r else 0.0
+                _c.close()
+
+            eff_spend = acct_today_spend
             real_roas = round(real_online_sales / eff_spend, 2) if eff_spend > 0 else 0.0
             meta_roas_all = round(meta_today_val / eff_spend, 2) if eff_spend > 0 else 0.0
             ads_pct = round((eff_spend / real_online_sales) * 100.0, 2) if real_online_sales > 0 else 0.0
+            if exact_fin_net is not None:
+                est_net_profit = round(exact_fin_net, 2)
+            else:
+                est_net_profit = round(real_online_sales * 0.50 - eff_spend, 0)
+            npm_pct = round((est_net_profit / real_online_sales) * 100.0, 2) if real_online_sales > 0 else 0.0
 
             st_cap = get_settings()
             cap_state = json.loads(st_cap.get("ads_step_scale_state") or "{}")
@@ -671,7 +670,7 @@ def run_ads_monitor_cycle(dry_run: bool = False) -> Dict[str, Any]:
                         f"• <b>รอบ 15 นาทีล่าสุด:</b> แอด +฿{d15_sp:,.0f} | ทัก +{d15_msg} ({d15_cpr}) | TG +{d15_ord} บิล (+฿{d15_sl:,.0f})\n"
                         f"• <b>รวมทั้งบัญชี (เปิด+ปิด):</b> แอด ฿{eff_spend:,.0f} | TG <b>฿{real_online_sales:,.0f}</b> ({real_online_orders} บิล)\n"
                         f"• <b>True ROAS:</b> <b>{real_roas:.2f}x</b> (Meta {meta_roas_all:.2f}x) | <b>% Ads:</b> <b>{ads_pct:.1f}%</b>\n"
-                        f"• <b>กำไรออนไลน์จริง (ตรง Finance OS 100%):</b> <b>฿{est_net_profit:+,.2f} ({npm_pct:.2f}% | {d15_npm:+.1f}%)</b> | วิ่งอยู่: ซื้อ {online_pur_active} + ทัก {online_msg_active}"
+                        f"• <b>กำไรออนไลน์ (~NPM):</b> <b>฿{est_net_profit:+,.0f} ({npm_pct:.1f}% | {d15_npm:+.1f}%)</b> | วิ่งอยู่: ซื้อ {online_pur_active} + ทัก {online_msg_active}"
                     )
                     rep15 = {
                         "date": bkk_today,
