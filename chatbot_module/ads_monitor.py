@@ -548,11 +548,31 @@ def run_ads_monitor_cycle(dry_run: bool = False) -> Dict[str, Any]:
     # keep counts & lists in the JSON response below for dashboard inspection only.
 
     # Rule C (Auto Step-Scale +2,000 THB: 10k -> 12k -> 14k -> max 16k) + Rule D (Emergency ROAS Brake <2.2x)
+    # + Rule E (Owner-Only NPM & Ads Drift / Anti-"หลอกตา" / Marginal-Bleed Early Warning!)
     scale_info: Dict[str, Any] = {}
-    if not dry_run and after_1030 and tot_onl_sp >= 8000.0:
+    if not dry_run and after_1030:
         try:
             import sqlite3 as _sq
             from myorder_audit import _get_fin_hub_path
+
+            # Always fetch TRUE account-wide today spend & Meta purchase value (includes paused campaigns!)
+            acct_today_spend = tot_onl_sp
+            meta_today_val = 0.0
+            try:
+                _ai = requests.get(
+                    f"https://graph.facebook.com/v21.0/{ad_acct}/insights",
+                    params={"date_preset": "today", "fields": "spend,action_values", "access_token": tok},
+                    timeout=15,
+                ).json().get("data", [])
+                if _ai:
+                    acct_today_spend = max(tot_onl_sp, float(_ai[0].get("spend") or 0.0))
+                    for _av in (_ai[0].get("action_values") or []):
+                        if _av.get("action_type") in ("omni_purchase", "purchase", "onsite_conversion.purchase"):
+                            if _av.get("action_type") == "omni_purchase" or meta_today_val == 0:
+                                meta_today_val = float(_av.get("value") or 0.0)
+            except Exception:
+                pass
+
             _fp = _get_fin_hub_path()
             real_online_sales = 0.0
             if _fp and os.path.exists(_fp):
@@ -563,19 +583,97 @@ def run_ads_monitor_cycle(dry_run: bool = False) -> Dict[str, Any]:
                 ).fetchone()
                 real_online_sales = float(_r[0] or 0.0) if _r else 0.0
                 _c.close()
-            real_roas = round(real_online_sales / tot_onl_sp, 2) if tot_onl_sp > 0 else 0.0
+
+            eff_spend = acct_today_spend
+            real_roas = round(real_online_sales / eff_spend, 2) if eff_spend > 0 else 0.0
+            meta_roas_all = round(meta_today_val / eff_spend, 2) if eff_spend > 0 else 0.0
+            ads_pct = round((eff_spend / real_online_sales) * 100.0, 2) if real_online_sales > 0 else 0.0
+            est_net_profit = round(real_online_sales * 0.50 - eff_spend, 0)
+            npm_pct = round((est_net_profit / real_online_sales) * 100.0, 2) if real_online_sales > 0 else 0.0
+
             st_cap = get_settings()
             cap_state = json.loads(st_cap.get("ads_step_scale_state") or "{}")
             if cap_state.get("date") != bkk_today:
                 cap_state = {"date": bkk_today, "daily_cap": 10000, "brake_triggered": False}
             cur_daily_cap = int(cap_state.get("daily_cap") or 10000)
-            scale_info = {"today_online_spend": round(tot_onl_sp, 2), "real_online_sales": round(real_online_sales, 2), "real_roas": real_roas, "daily_cap": cur_daily_cap}
+            scale_info = {
+                "today_online_spend": round(eff_spend, 2),
+                "real_online_sales": round(real_online_sales, 2),
+                "real_roas": real_roas,
+                "ads_pct": ads_pct,
+                "est_npm_pct": npm_pct,
+                "daily_cap": cur_daily_cap,
+            }
+
+            # Rule E: Owner-Only NPM & % Ads Early-Warning Guard (triggers on >=1.5% NPM drop, Meta illusion, or marginal bleed!)
+            if eff_spend >= 3000.0 and real_online_sales >= 10000.0:
+                try:
+                    drift = json.loads(st_cap.get("ads_npm_drift_state") or "{}")
+                except Exception:
+                    drift = {}
+                now_ts = int(time.time())
+                if drift.get("date") != bkk_today:
+                    drift = {
+                        "date": bkk_today,
+                        "peak_npm": npm_pct,
+                        "min_ads_pct": ads_pct,
+                        "last_npm_alert_ts": 0,
+                        "last_npm_alert_val": npm_pct,
+                        "last_illusion_ts": 0,
+                        "snap_spend": eff_spend,
+                        "snap_sales": real_online_sales,
+                    }
+                if npm_pct > float(drift.get("peak_npm") or -999):
+                    drift["peak_npm"] = npm_pct
+                    drift["min_ads_pct"] = ads_pct
+
+                alerts_e: List[str] = []
+                # E1: % NPM dropped >= 1.5% from today's peak (or another >= 1.5% drop since last alert)
+                peak_npm = float(drift.get("peak_npm") or npm_pct)
+                drop_from_peak = round(peak_npm - npm_pct, 2)
+                if drop_from_peak >= 1.5 and (
+                    (now_ts - int(drift.get("last_npm_alert_ts") or 0) >= 2700)
+                    or (float(drift.get("last_npm_alert_val") or npm_pct) - npm_pct >= 1.5)
+                ):
+                    alerts_e.append(
+                        f"📉 <b>% NPM ลดลง -{drop_from_peak:.1f}%</b> (Peak {peak_npm:.1f}% → ตอนนี้ <b>{npm_pct:.1f}%</b> | % Ads พุ่ง {drift.get('min_ads_pct', ads_pct):.1f}% → <b>{ads_pct:.1f}%</b>)"
+                    )
+                    drift["last_npm_alert_ts"] = now_ts
+                    drift["last_npm_alert_val"] = npm_pct
+
+                # E2: Meta "หลอกตา" (Meta over-reporting >= 5,000 THB and >= 0.6x ROAS above real TG sales)
+                if (meta_today_val - real_online_sales) >= 5000.0 and (meta_roas_all - real_roas) >= 0.6 and (now_ts - int(drift.get("last_illusion_ts") or 0) >= 3600):
+                    alerts_e.append(
+                        f"🎭 <b>ระวัง Meta หลอกตา!</b> Meta โชว์ ฿{meta_today_val:,.0f} ({meta_roas_all:.2f}x) แต่ยอดจริง TG แค่ ฿{real_online_sales:,.0f} (<b>True ROAS {real_roas:.2f}x</b>)"
+                    )
+                    drift["last_illusion_ts"] = now_ts
+
+                # E3: Marginal Bleed (last +1,000 THB spent produced < 2,000 THB real TG sales -> Marginal ROAS < 2.0x!)
+                d_sp = eff_spend - float(drift.get("snap_spend") or eff_spend)
+                d_sl = real_online_sales - float(drift.get("snap_sales") or real_online_sales)
+                if d_sp >= 1000.0:
+                    marg_roas = round(d_sl / d_sp, 2) if d_sp > 0 else 0.0
+                    if marg_roas < 2.0:
+                        alerts_e.append(
+                            f"🩸 <b>เลือดซิบรอบล่าสุด!</b> ยิงเพิ่ม +฿{d_sp:,.0f} แต่ยอดจริง TG เข้าแค่ +฿{d_sl:,.0f} (<b>Marginal ROAS {marg_roas:.2f}x &lt; 2.0x</b>)"
+                        )
+                    drift["snap_spend"] = eff_spend
+                    drift["snap_sales"] = real_online_sales
+
+                update_setting("ads_npm_drift_state", json.dumps(drift))
+                if alerts_e:
+                    _notify_ads_paused(
+                        f"⚠️ <b>[OWNER ALERT — แจ้งเตือนพิรุธ Ads &amp; NPM ({bkk_now.strftime('%H:%M')})]</b>\n"
+                        + "\n".join(alerts_e)
+                        + f"\n• รวมวันนี้: แอด ฿{eff_spend:,.0f} | ยอดจริง TG ฿{real_online_sales:,.0f} (<b>True ROAS {real_roas:.2f}x</b> | กำไรสุทธิ ~฿{est_net_profit:+,.0f})"
+                    )
 
             # Rule C: Step-Scale +2,000 THB when spend >= 95% of cap, before 18:00, Real ROAS >= 3.5x (~18%+ Net Margin), active >= 5 (msg>=2, pur>=3), max 16,000
             if (
-                bkk_hour < 18
+                eff_spend >= 8000.0
+                and bkk_hour < 18
                 and cur_daily_cap < 16000
-                and tot_onl_sp >= (cur_daily_cap * 0.95)
+                and eff_spend >= (cur_daily_cap * 0.95)
                 and real_roas >= 3.5
                 and online_msg_active >= 2
                 and online_pur_active >= 3
@@ -600,11 +698,11 @@ def run_ads_monitor_cycle(dry_run: bool = False) -> Dict[str, Any]:
                         scale_info["scaled_to"] = new_daily_cap
                         _notify_ads_paused(
                             f"🚀 <b>Auto Step-Scale Cap สำเร็จ!</b> ฿{cur_daily_cap:,} → <b>฿{new_daily_cap:,}</b>\n"
-                            f"• แอดออนไลน์วันนี้: ฿{tot_onl_sp:,.0f} | ยอดขายจริง TG: ฿{real_online_sales:,.0f} (<b>Real ROAS {real_roas:.2f}x</b>)\n"
+                            f"• แอดออนไลน์วันนี้: ฿{eff_spend:,.0f} | ยอดขายจริง TG: ฿{real_online_sales:,.0f} (<b>Real ROAS {real_roas:.2f}x | %Ads {ads_pct:.1f}% | NPM {npm_pct:.1f}%</b>)\n"
                             f"• แคมที่วิ่งอยู่: ทัก {online_msg_active} + ซื้อ {online_pur_active}"
                         )
             # Rule D: Emergency Brake if spend >= 9,000 and Real ROAS < 2.2x
-            elif tot_onl_sp >= 9000.0 and real_roas < 2.2 and not cap_state.get("brake_triggered"):
+            elif eff_spend >= 9000.0 and real_roas < 2.2 and not cap_state.get("brake_triggered"):
                 cap_state["brake_triggered"] = True
                 update_setting("ads_step_scale_state", json.dumps(cap_state))
                 killed = 0
@@ -620,7 +718,7 @@ def run_ads_monitor_cycle(dry_run: bool = False) -> Dict[str, Any]:
                             paused.append(row_chk)
                             killed += 1
                 _notify_ads_paused(
-                    f"🛑 <b>Emergency Brake ทำงาน!</b> แอดออนไลน์วันนี้ ฿{tot_onl_sp:,.0f} แต่ยอดขายจริง TG ฿{real_online_sales:,.0f} (<b>Real ROAS {real_roas:.2f}x &lt; 2.2x</b>)\n"
+                    f"🛑 <b>Emergency Brake ทำงาน!</b> แอดออนไลน์วันนี้ ฿{eff_spend:,.0f} แต่ยอดขายจริง TG ฿{real_online_sales:,.0f} (<b>Real ROAS {real_roas:.2f}x &lt; 2.2x</b>)\n"
                     f"• สั่ง PAUSE แคมเปญที่ ROAS &lt; 2.2x ทันที {killed} ตัว เพื่อกันขาดทุน!"
                 )
         except Exception as _se:
