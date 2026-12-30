@@ -580,38 +580,21 @@ def run_ads_monitor_cycle(dry_run: bool = False) -> Dict[str, Any]:
             _fp = _get_fin_hub_path()
             real_online_sales = 0.0
             real_online_orders = 0
-            real_online_cogs = 0.0
-            real_online_cod = 0.0
-            fin_labor = 1132.0
-            fin_misc_rate = 15.0
-            fin_cod_pct = 2.14
             if _fp and os.path.exists(_fp):
                 _c = _sq.connect(_fp, timeout=5.0)
                 _r = _c.execute(
-                    "SELECT COUNT(*), COALESCE(SUM(total_sales),0), COALESCE(SUM(cogs_total),0), COALESCE(SUM(cod_amount),0) "
-                    "FROM orders WHERE order_date = ? AND status != 'cancelled' AND source_channel = 'online'",
+                    "SELECT COUNT(*), COALESCE(SUM(total_sales),0) FROM orders WHERE order_date = ? AND status != 'cancelled' AND source_channel = 'online'",
                     (bkk_today,),
                 ).fetchone()
                 real_online_orders = int(_r[0] or 0) if _r else 0
                 real_online_sales = float(_r[1] or 0.0) if _r else 0.0
-                real_online_cogs = float(_r[2] or 0.0) if _r else 0.0
-                real_online_cod = float(_r[3] or 0.0) if _r else 0.0
-                try:
-                    _fset = dict(_c.execute("SELECT key, value FROM settings WHERE key IN ('ONLINE_LABOR_DAILY','ONLINE_MISC_PER_ORDER','ONLINE_COD_FEE_PCT')").fetchall())
-                    fin_labor = float(_fset.get("ONLINE_LABOR_DAILY") or 1132.0)
-                    fin_misc_rate = float(_fset.get("ONLINE_MISC_PER_ORDER") or 15.0)
-                    fin_cod_pct = float(_fset.get("ONLINE_COD_FEE_PCT") or 2.14)
-                except Exception:
-                    pass
                 _c.close()
 
             eff_spend = acct_today_spend
             real_roas = round(real_online_sales / eff_spend, 2) if eff_spend > 0 else 0.0
             meta_roas_all = round(meta_today_val / eff_spend, 2) if eff_spend > 0 else 0.0
             ads_pct = round((eff_spend / real_online_sales) * 100.0, 2) if real_online_sales > 0 else 0.0
-            # Exact Finance OS online net profit (real SKU COGS + office labor + COD 2.14% + packing + live Meta ads)
-            exact_online_exp = eff_spend + fin_labor + (real_online_orders * fin_misc_rate) + (real_online_cod * (fin_cod_pct / 100.0))
-            est_net_profit = round(real_online_sales - real_online_cogs - exact_online_exp, 0)
+            est_net_profit = round(real_online_sales * 0.50 - eff_spend, 0)
             npm_pct = round((est_net_profit / real_online_sales) * 100.0, 2) if real_online_sales > 0 else 0.0
 
             st_cap = get_settings()
@@ -666,7 +649,7 @@ def run_ads_monitor_cycle(dry_run: bool = False) -> Dict[str, Any]:
                         f"• <b>รอบ 15 นาทีล่าสุด:</b> แอด +฿{d15_sp:,.0f} | ทัก +{d15_msg} ({d15_cpr}) | TG +{d15_ord} บิล (+฿{d15_sl:,.0f})\n"
                         f"• <b>รวมทั้งบัญชี (เปิด+ปิด):</b> แอด ฿{eff_spend:,.0f} | TG <b>฿{real_online_sales:,.0f}</b> ({real_online_orders} บิล)\n"
                         f"• <b>True ROAS:</b> <b>{real_roas:.2f}x</b> (Meta {meta_roas_all:.2f}x) | <b>% Ads:</b> <b>{ads_pct:.1f}%</b>\n"
-                        f"• <b>กำไรออนไลน์จริง (NPM ตรง Finance OS):</b> <b>฿{est_net_profit:+,.0f} ({npm_pct:.1f}% | {d15_npm:+.1f}%)</b> | วิ่งอยู่: ซื้อ {online_pur_active} + ทัก {online_msg_active}"
+                        f"• <b>กำไรออนไลน์ (~NPM):</b> <b>฿{est_net_profit:+,.0f} ({npm_pct:.1f}% | {d15_npm:+.1f}%)</b> | วิ่งอยู่: ซื้อ {online_pur_active} + ทัก {online_msg_active}"
                     )
                     rep15 = {
                         "date": bkk_today,
@@ -742,14 +725,14 @@ def run_ads_monitor_cycle(dry_run: bool = False) -> Dict[str, Any]:
                         + f"\n• รวมวันนี้: แอด ฿{eff_spend:,.0f} | ยอดจริง TG ฿{real_online_sales:,.0f} (<b>True ROAS {real_roas:.2f}x</b> | กำไรสุทธิ ~฿{est_net_profit:+,.0f})"
                     )
 
-            # Rule C: Step-Scale +2,000 THB when spend >= 95% of cap, before 18:00, Real ROAS >= 3.5x (~18%+ Net Margin), active >= 5 (msg>=2, pur>=3), max 16,000
+            # Rule C: Bulletproof Auto Step-Scale (+2,000 THB: 10k -> 12k -> 14k -> HARD MAX 16k)
+            # ALWAYS uses Meta's REAL spend_cap & amount_spent as source of truth (100% immune to Render restarts!)
             if (
                 after_1030
                 and eff_spend >= 8000.0
                 and bkk_hour < 18
-                and cur_daily_cap < 16000
-                and eff_spend >= (cur_daily_cap * 0.95)
                 and real_roas >= 3.5
+                and ads_pct <= 26.0
                 and online_msg_active >= 2
                 and online_pur_active >= 3
             ):
@@ -759,22 +742,40 @@ def run_ads_monitor_cycle(dry_run: bool = False) -> Dict[str, Any]:
                     timeout=15,
                 ).json()
                 old_sc = int(acct_meta.get("spend_cap") or 0)
-                if old_sc > 0:
-                    new_sc_thb = (old_sc // 100) + 2000  # Meta GET returns satang, POST expects major THB units
+                meta_cap_thb = old_sc // 100
+                meta_spent_thb = int(acct_meta.get("amount_spent") or 0) / 100.0
+                # Check if any active online campaign is bleeding (spend >= 1200 & ROAS < 2.0) — never scale while bleeding!
+                has_active_bleeder = any(
+                    r_chk["type"] == "ONLINE"
+                    and r_chk["effective_status"] == "ACTIVE"
+                    and not r_chk["paused"]
+                    and r_chk["spend_today"] >= 1200.0
+                    and r_chk["roas_today"] < 2.0
+                    for r_chk in checked
+                )
+                scale_info["meta_cap_thb"] = meta_cap_thb
+                scale_info["meta_spent_thb"] = round(meta_spent_thb, 2)
+                if (
+                    meta_cap_thb > 0
+                    and meta_cap_thb < 16000
+                    and meta_spent_thb >= (meta_cap_thb * 0.90)
+                    and not has_active_bleeder
+                ):
+                    new_sc_thb = min(16000, meta_cap_thb + 2000)
                     up = requests.post(
                         f"https://graph.facebook.com/v21.0/{ad_acct}",
                         data={"spend_cap": str(new_sc_thb), "access_token": tok},
                         timeout=15,
                     ).json()
                     if up.get("success"):
-                        new_daily_cap = cur_daily_cap + 2000
-                        cap_state["daily_cap"] = new_daily_cap
+                        cap_state["daily_cap"] = new_sc_thb
                         update_setting("ads_step_scale_state", json.dumps(cap_state))
-                        scale_info["scaled_to"] = new_daily_cap
+                        scale_info["scaled_to"] = new_sc_thb
                         _notify_ads_paused(
-                            f"🚀 <b>Auto Step-Scale Cap สำเร็จ!</b> ฿{cur_daily_cap:,} → <b>฿{new_daily_cap:,}</b>\n"
-                            f"• แอดออนไลน์วันนี้: ฿{eff_spend:,.0f} | ยอดขายจริง TG: ฿{real_online_sales:,.0f} (<b>Real ROAS {real_roas:.2f}x | %Ads {ads_pct:.1f}% | NPM {npm_pct:.1f}%</b>)\n"
-                            f"• แคมที่วิ่งอยู่: ทัก {online_msg_active} + ซื้อ {online_pur_active}"
+                            f"🚀 <b>Auto Step-Scale Cap สำเร็จ!</b> ฿{meta_cap_thb:,} → <b>฿{new_sc_thb:,}</b> (เพดานสูงสุด 16,000฿)\n"
+                            f"• ยอดใช้ใน Cap: ฿{meta_spent_thb:,.0f} ({meta_spent_thb/max(meta_cap_thb,1)*100:.0f}%)\n"
+                            f"• ยอดขายจริง TG: ฿{real_online_sales:,.0f} (<b>Real ROAS {real_roas:.2f}x | %Ads {ads_pct:.1f}% | NPM {npm_pct:.1f}%</b>)\n"
+                            f"• แคมที่วิ่งอยู่: ทัก {online_msg_active} + ซื้อ {online_pur_active} (ไม่มีตัวสูบเลือด ✅)"
                         )
             # Rule D: Emergency Brake if spend >= 9,000 and Real ROAS < 2.2x
             elif after_1030 and eff_spend >= 9000.0 and real_roas < 2.2 and not cap_state.get("brake_triggered"):
