@@ -548,24 +548,28 @@ def run_ads_monitor_cycle(dry_run: bool = False) -> Dict[str, Any]:
     # keep counts & lists in the JSON response below for dashboard inspection only.
 
     # Rule C (Auto Step-Scale +2,000 THB: 10k -> 12k -> 14k -> max 16k) + Rule D (Emergency ROAS Brake <2.2x)
-    # + Rule E (Owner-Only NPM & Ads Drift / Anti-"หลอกตา" / Marginal-Bleed Early Warning!)
+    # + Rule E (Owner-Only NPM & Ads Drift Early Warning) + Rule F (Owner-Only 15-Min Auto-Report 08:00-22:00 BKK!)
     scale_info: Dict[str, Any] = {}
-    if not dry_run and after_1030:
+    if not dry_run and 8 <= bkk_hour < 22:
         try:
             import sqlite3 as _sq
             from myorder_audit import _get_fin_hub_path
 
-            # Always fetch TRUE account-wide today spend & Meta purchase value (includes paused campaigns!)
+            # Always fetch TRUE account-wide today spend, messages & Meta purchase value (includes paused campaigns!)
             acct_today_spend = tot_onl_sp
+            acct_today_msgs = tot_onl_ch
             meta_today_val = 0.0
             try:
                 _ai = requests.get(
                     f"https://graph.facebook.com/v21.0/{ad_acct}/insights",
-                    params={"date_preset": "today", "fields": "spend,action_values", "access_token": tok},
+                    params={"date_preset": "today", "fields": "spend,actions,action_values", "access_token": tok},
                     timeout=15,
                 ).json().get("data", [])
                 if _ai:
                     acct_today_spend = max(tot_onl_sp, float(_ai[0].get("spend") or 0.0))
+                    for _ac in (_ai[0].get("actions") or []):
+                        if _ac.get("action_type") == "onsite_conversion.messaging_conversation_started_7d":
+                            acct_today_msgs = int(float(_ac.get("value") or 0))
                     for _av in (_ai[0].get("action_values") or []):
                         if _av.get("action_type") in ("omni_purchase", "purchase", "onsite_conversion.purchase"):
                             if _av.get("action_type") == "omni_purchase" or meta_today_val == 0:
@@ -575,13 +579,15 @@ def run_ads_monitor_cycle(dry_run: bool = False) -> Dict[str, Any]:
 
             _fp = _get_fin_hub_path()
             real_online_sales = 0.0
+            real_online_orders = 0
             if _fp and os.path.exists(_fp):
                 _c = _sq.connect(_fp, timeout=5.0)
                 _r = _c.execute(
-                    "SELECT COALESCE(SUM(total_sales),0) FROM orders WHERE order_date = ? AND status != 'cancelled' AND source_channel = 'online'",
+                    "SELECT COUNT(*), COALESCE(SUM(total_sales),0) FROM orders WHERE order_date = ? AND status != 'cancelled' AND source_channel = 'online'",
                     (bkk_today,),
                 ).fetchone()
-                real_online_sales = float(_r[0] or 0.0) if _r else 0.0
+                real_online_orders = int(_r[0] or 0) if _r else 0
+                real_online_sales = float(_r[1] or 0.0) if _r else 0.0
                 _c.close()
 
             eff_spend = acct_today_spend
@@ -599,14 +605,65 @@ def run_ads_monitor_cycle(dry_run: bool = False) -> Dict[str, Any]:
             scale_info = {
                 "today_online_spend": round(eff_spend, 2),
                 "real_online_sales": round(real_online_sales, 2),
+                "real_online_orders": real_online_orders,
                 "real_roas": real_roas,
                 "ads_pct": ads_pct,
                 "est_npm_pct": npm_pct,
                 "daily_cap": cur_daily_cap,
             }
 
+            # Rule F: Owner-Only 15-Minute Auto-Report (08:00-22:00 BKK whenever ads are spending!)
+            if eff_spend >= 200.0:
+                try:
+                    rep15 = json.loads(st_cap.get("ads_15m_report_state") or "{}")
+                except Exception:
+                    rep15 = {}
+                now_ts_15 = int(time.time())
+                if rep15.get("date") != bkk_today:
+                    rep15 = {
+                        "date": bkk_today,
+                        "last_ts": 0,
+                        "prev_spend": eff_spend,
+                        "prev_msgs": acct_today_msgs,
+                        "prev_orders": real_online_orders,
+                        "prev_sales": real_online_sales,
+                        "prev_npm": npm_pct,
+                    }
+                if now_ts_15 - int(rep15.get("last_ts") or 0) >= 870:  # every ~15 min (5m loop -> fires cleanly at 15m)
+                    d15_sp = max(0.0, eff_spend - float(rep15.get("prev_spend") or eff_spend))
+                    d15_msg = max(0, acct_today_msgs - int(rep15.get("prev_msgs") or acct_today_msgs))
+                    d15_ord = max(0, real_online_orders - int(rep15.get("prev_orders") or real_online_orders))
+                    d15_sl = max(0.0, real_online_sales - float(rep15.get("prev_sales") or real_online_sales))
+                    d15_cpr = f"฿{d15_sp / d15_msg:.0f}/ทัก" if d15_msg > 0 else ("0 ทัก" if d15_sp > 0 else "-")
+                    d15_npm = round(npm_pct - float(rep15.get("prev_npm") or npm_pct), 2)
+                    if d15_sp >= 300 and d15_sl == 0 and d15_msg <= 1:
+                        badge = "🔴 เริ่มเงียบ/เลือดซิบ!"
+                    elif real_roas >= 3.8 and ads_pct <= 25.0:
+                        badge = "🟢 ปังมาก/ขาขึ้น"
+                    elif real_roas >= 3.0:
+                        badge = "🟡 ทรงตัวดี"
+                    else:
+                        badge = "🟠 เฝ้าระวังใกล้ชิด!"
+                    _notify_ads_paused(
+                        f"⏱️ <b>[Auto-Audit 15 นาที — {bkk_now.strftime('%H:%M')} น.]</b> {badge}\n"
+                        f"• <b>รอบ 15 นาทีล่าสุด:</b> แอด +฿{d15_sp:,.0f} | ทัก +{d15_msg} ({d15_cpr}) | TG +{d15_ord} บิล (+฿{d15_sl:,.0f})\n"
+                        f"• <b>รวมทั้งบัญชี (เปิด+ปิด):</b> แอด ฿{eff_spend:,.0f} | TG <b>฿{real_online_sales:,.0f}</b> ({real_online_orders} บิล)\n"
+                        f"• <b>True ROAS:</b> <b>{real_roas:.2f}x</b> (Meta {meta_roas_all:.2f}x) | <b>% Ads:</b> <b>{ads_pct:.1f}%</b>\n"
+                        f"• <b>กำไรออนไลน์ (~NPM):</b> <b>฿{est_net_profit:+,.0f} ({npm_pct:.1f}% | {d15_npm:+.1f}%)</b> | วิ่งอยู่: ซื้อ {online_pur_active} + ทัก {online_msg_active}"
+                    )
+                    rep15 = {
+                        "date": bkk_today,
+                        "last_ts": now_ts_15,
+                        "prev_spend": eff_spend,
+                        "prev_msgs": acct_today_msgs,
+                        "prev_orders": real_online_orders,
+                        "prev_sales": real_online_sales,
+                        "prev_npm": npm_pct,
+                    }
+                    update_setting("ads_15m_report_state", json.dumps(rep15))
+
             # Rule E: Owner-Only NPM & % Ads Early-Warning Guard (triggers on >=1.5% NPM drop, Meta illusion, or marginal bleed!)
-            if eff_spend >= 3000.0 and real_online_sales >= 10000.0:
+            if after_1030 and eff_spend >= 3000.0 and real_online_sales >= 10000.0:
                 try:
                     drift = json.loads(st_cap.get("ads_npm_drift_state") or "{}")
                 except Exception:
@@ -670,7 +727,8 @@ def run_ads_monitor_cycle(dry_run: bool = False) -> Dict[str, Any]:
 
             # Rule C: Step-Scale +2,000 THB when spend >= 95% of cap, before 18:00, Real ROAS >= 3.5x (~18%+ Net Margin), active >= 5 (msg>=2, pur>=3), max 16,000
             if (
-                eff_spend >= 8000.0
+                after_1030
+                and eff_spend >= 8000.0
                 and bkk_hour < 18
                 and cur_daily_cap < 16000
                 and eff_spend >= (cur_daily_cap * 0.95)
@@ -702,7 +760,7 @@ def run_ads_monitor_cycle(dry_run: bool = False) -> Dict[str, Any]:
                             f"• แคมที่วิ่งอยู่: ทัก {online_msg_active} + ซื้อ {online_pur_active}"
                         )
             # Rule D: Emergency Brake if spend >= 9,000 and Real ROAS < 2.2x
-            elif eff_spend >= 9000.0 and real_roas < 2.2 and not cap_state.get("brake_triggered"):
+            elif after_1030 and eff_spend >= 9000.0 and real_roas < 2.2 and not cap_state.get("brake_triggered"):
                 cap_state["brake_triggered"] = True
                 update_setting("ads_step_scale_state", json.dumps(cap_state))
                 killed = 0
