@@ -76,13 +76,58 @@ def guard_bubbles(messages: List[Dict[str, Any]], bubbles: List[str]) -> Tuple[L
         and _ADMIN_OOS_RE.search(m.get("text") or "")
         for m in _cur_msgs
     )
-    # Yield 100% if human admin recently intervened with a pause/takeover/closing phrase in the last 6 messages
+    # CIRCUIT BREAKER #1: POST-SALE CLOSED LOCK (24h)
+    # If an order was ALREADY closed in the last 24h (even via Meta's "ทำเครื่องหมายคำสั่งซื้อว่าชำระเงินแล้ว/จัดส่งแล้ว"
+    # or admin "สรุปออเดอร์การสั่งซื้อ" / "รับยอด"), BLOCK ALL sales pitches unless customer explicitly asks to buy MORE!
+    _CLOSED_ORDER_RE = re.compile(
+        r"(สรุปออเดอร์การสั่งซื้อ|สรุปรายการสั่งซื้อ|รับยอดโอน|รับยอดค่ะ|รับยอดคะ|"
+        r"ทำเครื่องหมายคำสั่งซื้อว่าชำระเงินแล้ว|ทำเครื่องหมายคำสั่งซื้อว่าจัดส่งแล้ว|"
+        r"marked the order as paid|marked the order as dispatched|marked the order as shipped|"
+        r"ส่งการชำระเงินจำนวน|แจ้งเลขพัสดุ)",
+        re.I,
+    )
+    _NEW_ADDON_BUY_RE = re.compile(r"(สั่งเพิ่ม|ซื้อเพิ่ม|เอาเพิ่ม|รับเพิ่ม|เอาอีกตัว|รับอีกตัว|สั่งอีกตัว|สั่งใหม่)", re.I)
+    _last_closed_idx = -1
+    for _idx, _m in enumerate(messages or []):
+        _mt = _m.get("text") or ""
+        if _CLOSED_ORDER_RE.search(_mt):
+            _mdt = _dt(_m.get("created_at"))
+            if (not _latest_dt) or (not _mdt) or (_latest_dt - _mdt).total_seconds() <= 24 * 3600:
+                _last_closed_idx = _idx
+    if _last_closed_idx >= 0:
+        _after_close_cust = " ".join(
+            (m.get("text") or "")
+            for m in (messages or [])[_last_closed_idx + 1 :]
+            if m.get("sender_role") == "customer"
+        )
+        if not _NEW_ADDON_BUY_RE.search(_after_close_cust):
+            _SALES_PITCH_AFTER_CLOSE_RE = re.compile(
+                r"(โอนหรือปลายทาง|ปลายทางหรือโอน|รับเป็นโอน|รับไซส์|รับกี่ตัว|รับ\s*1\s*ตัว|จัดคู่\s*2|"
+                r"รับเพิ่มอีก|สลับใส่|พิมพ์ชื่อ|แจ้งชื่อ|แจ้งเอว|ที่อยู่เดิม|เก็บปลายทางเหมือนเดิม|ล็อกไซส์|ส่งฟรี\s*EMS)",
+                re.I,
+            )
+            if any(_SALES_PITCH_AFTER_CLOSE_RE.search(b or "") for b in (bubbles or [])):
+                return [], ["drop:post_sale_already_closed_24h"]
+
+    # CIRCUIT BREAKER #2: ANTI-SPAM CONSECUTIVE BOT CAP (max 3 consecutive bot bubbles within 30 min without customer reply)
+    _consec_bot_30m = 0
+    for _m in reversed(messages or []):
+        if _m.get("sender_role") == "customer":
+            break
+        if _m.get("sender_role") == "bot":
+            _mdt = _dt(_m.get("created_at"))
+            if (not _latest_dt) or (not _mdt) or (_latest_dt - _mdt).total_seconds() <= 30 * 60:
+                _consec_bot_30m += 1
+    if _consec_bot_30m >= 3:
+        return [], ["drop:bot_spam_burst_cap_30m"]
+
+    # Yield 100% if human admin recently intervened with an explicit pause/takeover phrase in the last 6 messages
     _recent_admin_txt = " ".join(
         (m.get("text") or "")
         for m in (messages or [])[-6:]
         if m.get("sender_role") == "admin" and not _SYS_ADMIN.search(m.get("text") or "")
     )
-    if re.search(r"(เดี๋ยวรอก่อน|รอแปบ|รอแป๊บ|เอไอตอบ|AI\s*ตอบ|สรุปออเดอร์การสั่งซื้อ|สรุปรายการสั่งซื้อ|รับยอดโอน|รับยอดค่ะ|รับยอดคะ)", _recent_admin_txt, re.I):
+    if re.search(r"(เดี๋ยวรอก่อน|รอแปบ|รอแป๊บ|เอไอตอบ|AI\s*ตอบ)", _recent_admin_txt, re.I):
         return [], ["drop:human_admin_takeover_or_closed"]
 
     # Check if customer explicitly declined upsell ("ตัวเดียวค่ะ / ยังไม่มีตัวไหนถูกใจ") in last 4 customer messages
