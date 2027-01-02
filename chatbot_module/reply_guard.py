@@ -76,6 +76,28 @@ def guard_bubbles(messages: List[Dict[str, Any]], bubbles: List[str]) -> Tuple[L
         and _ADMIN_OOS_RE.search(m.get("text") or "")
         for m in _cur_msgs
     )
+    # Yield 100% if human admin recently intervened with a pause/takeover/closing phrase in the last 6 messages
+    _recent_admin_txt = " ".join(
+        (m.get("text") or "")
+        for m in (messages or [])[-6:]
+        if m.get("sender_role") == "admin" and not _SYS_ADMIN.search(m.get("text") or "")
+    )
+    if re.search(r"(เดี๋ยวรอก่อน|รอแปบ|รอแป๊บ|เอไอตอบ|AI\s*ตอบ|สรุปออเดอร์การสั่งซื้อ|สรุปรายการสั่งซื้อ|รับยอดโอน|รับยอดค่ะ|รับยอดคะ)", _recent_admin_txt, re.I):
+        return [], ["drop:human_admin_takeover_or_closed"]
+
+    # Check if customer explicitly declined upsell ("ตัวเดียวค่ะ / ยังไม่มีตัวไหนถูกใจ") in last 4 customer messages
+    _recent_cust_txt = " ".join(
+        (m.get("text") or "")
+        for m in (messages or [])[-6:]
+        if m.get("sender_role") == "customer"
+    )
+    _cust_wants_single_only = bool(re.search(r"(ตัวเดียว|เอา\s*1\s*ตัว|รับ\s*1\s*ตัว|ยังไม่.*ถูกใจ|ยังไม่มีตัวไหนถูกใจ|ขอตัวเดียว|ลองตัวเดียว)", _recent_cust_txt))
+    _recent_page_8 = " ".join((m.get("text") or "") for m in (messages or [])[-8:] if m.get("sender_role") in ("bot", "admin"))
+    _already_asked_pay = bool(re.search(r"(โอนหรือปลายทาง|ปลายทางหรือโอน|โอนหรือเก็บปลายทาง)", _recent_page_8))
+    _already_said_old_addr = bool(re.search(r"(ที่อยู่เดิม|ส่งที่เดิม)", _recent_page_8))
+    _already_upsold = bool(re.search(r"(รับเพิ่มอีก|จัดคู่\s*2\s*ตัว|คู่\s*2\s*ตัว|สลับใส่|อีก\s*3\s*ตัว)", _recent_page_8))
+    _already_apologized_oos = bool(re.search(r"(ไม่มีไซส์รองรับ|ขออภัย.*ไม่มีไซส์|ใหญ่สุด.*4XL)", _recent_page_8))
+
     out: List[str] = []
     for b in bubbles or []:
         if _UNAUTH_DISCOUNT.search(b):
@@ -156,6 +178,22 @@ def guard_bubbles(messages: List[Dict[str, Any]], bubbles: List[str]) -> Tuple[L
         b = re.sub(r"([\u0E00-\u0E7F]{3,12})\1", r"\1", b).replace("ประณีนิดนึง", "ประมาณกี่นิ้ว")
         if re.sub(r"\s+", "", b) in prev_bot:
             reasons.append("drop:repeat")
+            continue
+        # Anti-robotic semantic loop guard: NEVER repeat already-sent closing/upsell/old-address/OOS tropes!
+        if _already_apologized_oos and re.search(r"(ไม่มีไซส์รองรับ|ขออภัย.*ไม่มีไซส์|ใหญ่สุด.*4XL)", b):
+            reasons.append("drop:repeat_oos_apology")
+            continue
+        if _cust_wants_single_only and re.search(r"(รับเพิ่มอีก|จัดคู่\s*2|คู่\s*2\s*ตัว|สลับใส่|เอาตัวไหนเพิ่ม|ซักอีก\s*\d\s*ตัว|ตัวเดียวเองหรอ)", b):
+            reasons.append("drop:pushy_upsell_after_single_choice")
+            continue
+        if _already_upsold and re.search(r"(รับเพิ่มอีก|จัดคู่\s*2|คู่\s*2\s*ตัว|สลับใส่|ตัวเดียวเองหรอ)", b):
+            reasons.append("drop:repeat_upsell")
+            continue
+        if _already_asked_pay and not re.search(r"(โอน|ปลายทาง|cod)", _recent_cust_txt, re.I) and re.search(r"(โอนหรือปลายทาง|ปลายทางหรือโอน|โอนหรือเก็บปลายทาง)", b):
+            reasons.append("drop:repeat_pay_question")
+            continue
+        if _already_said_old_addr and not re.search(r"(ที่อยู่|ส่งที่)", _recent_cust_txt) and re.search(r"(ที่อยู่เดิม|ส่งที่เดิม)", b):
+            reasons.append("drop:repeat_old_address")
             continue
         # Semantic anti-repeat: if bot/admin ALREADY stated the exact length ("39 นิ้ว" / "40 นิ้ว") or "ทรงกระบอกกลาง" in the last 6 messages and customer didn't ask again, drop!
         _last_role = (messages or [{}])[-1].get("sender_role") if messages else ""
