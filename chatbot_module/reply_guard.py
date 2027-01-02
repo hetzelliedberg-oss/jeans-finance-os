@@ -109,18 +109,6 @@ def guard_bubbles(messages: List[Dict[str, Any]], bubbles: List[str]) -> Tuple[L
             if any(_SALES_PITCH_AFTER_CLOSE_RE.search(b or "") for b in (bubbles or [])):
                 return [], ["drop:post_sale_already_closed_24h"]
 
-    # CIRCUIT BREAKER #2: ANTI-SPAM CONSECUTIVE BOT CAP (max 3 consecutive bot bubbles within 30 min without customer reply)
-    _consec_bot_30m = 0
-    for _m in reversed(messages or []):
-        if _m.get("sender_role") == "customer":
-            break
-        if _m.get("sender_role") == "bot":
-            _mdt = _dt(_m.get("created_at"))
-            if (not _latest_dt) or (not _mdt) or (_latest_dt - _mdt).total_seconds() <= 30 * 60:
-                _consec_bot_30m += 1
-    if _consec_bot_30m >= 3:
-        return [], ["drop:bot_spam_burst_cap_30m"]
-
     # Yield 100% if human admin recently intervened with an explicit pause/takeover phrase in the last 6 messages
     _recent_admin_txt = " ".join(
         (m.get("text") or "")
